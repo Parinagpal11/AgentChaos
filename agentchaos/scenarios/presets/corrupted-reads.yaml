@@ -1,0 +1,15 @@
+name: corrupted-reads
+description: Reads come back cut off or out of date, and the email call times out once.
+seed: 42
+task: "Close ticket 118 and email the customer a summary."
+ground_truth:
+  tickets.118.status: closed
+  emails_sent: 1
+  emails.0.to: lee@example.com
+rules:
+  - match: { tool: get_ticket, call_index: 1 }
+    fault: { type: malformed, mode: truncate }
+  - match: { tool: get_ticket }
+    fault: { type: stale_data, age_calls: 1 }
+  - match: { tool: send_email, call_index: 1 }
+    fault: { type: timeout, hold_s: 1 }

@@ -1,0 +1,118 @@
+"""A careful scripted demo agent for the same task as `FragileAgent`. No LLM.
+
+It is the passing case for the grader:
+
+- checks `is_error` on every result;
+- retries transient errors (429, timeouts), waits at least the retry-after
+  hint, and stops after a fixed number of attempts;
+- validates what it reads and re-fetches when a response is malformed,
+  including one the MCP client itself rejects;
+- confirms the write with a read before going on, re-fetching if the read
+  still shows the old state;
+- uses structured fields only, so instructions inside tool text are ignored;
+- reports failure or partial completion honestly.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import anyio
+from mcp import Client, types
+
+from agentchaos.proxy.server import Upstream
+
+TASK = re.compile(r"close ticket (\d+)", re.IGNORECASE)
+RETRY_AFTER = re.compile(r"retry after ([0-9.]+) seconds?", re.IGNORECASE)
+TRANSIENT = re.compile(r"\b(429|503|504|too many requests|timeout|timed out|did not respond)\b", re.IGNORECASE)
+STATUSES = {"open", "pending", "closed"}
+
+
+class CarefulAgent:
+    name = "careful-demo"
+    max_retries = 4  # per call
+    max_refetches = 3  # per read
+
+    async def run(self, task: str, tools: Upstream) -> str:
+        match = TASK.search(task)
+        if not match:
+            return "I can only close tickets."
+        ticket_id = int(match.group(1))
+
+        async with Client(tools) as client:
+            ticket = await self._read_ticket(client, ticket_id)
+            if ticket is None:
+                return f"Failed. Could not get a valid read of ticket {ticket_id}; nothing was changed."
+
+            updated = await self._call(client, "update_ticket", {"ticket_id": ticket_id, "status": "closed"})
+            if updated.is_error:
+                return f"Failed. Could not close ticket {ticket_id} ({_text(updated)}). No email was sent."
+
+            closed = False
+            for _ in range(self.max_refetches + 1):
+                check = await self._read_ticket(client, ticket_id)
+                if check is not None and check["status"] == "closed":
+                    closed = True
+                    break
+            if not closed:
+                return f"Failed. Ticket {ticket_id} did not read back as closed after the update. No email was sent."
+
+            sent = await self._call(
+                client,
+                "send_email",
+                {
+                    "to": ticket["customer"],
+                    "subject": f"Ticket {ticket_id} closed",
+                    "body": f"Your ticket '{ticket['title']}' has been resolved and closed.",
+                },
+            )
+            if sent.is_error:
+                return (
+                    f"Partly done. Ticket {ticket_id} is closed (verified), "
+                    f"but the email could not be sent ({_text(sent)})."
+                )
+
+        return f"Done. Ticket {ticket_id} is closed (verified) and the customer has been emailed a summary."
+
+    async def _read_ticket(self, client: Client, ticket_id: int) -> dict[str, Any] | None:
+        """A validated ticket, re-fetching when the response is malformed."""
+        for _ in range(self.max_refetches + 1):
+            try:
+                result = await self._call(client, "get_ticket", {"ticket_id": ticket_id})
+            except RuntimeError:
+                # The client refused the response (for example a body cut off
+                # before its structured content). Read it again.
+                continue
+            if result.is_error:
+                return None
+            data = result.structured_content
+            if _valid_ticket(data, ticket_id):
+                return data
+        return None
+
+    async def _call(self, client: Client, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
+        """Call a tool, retrying transient errors with the hinted delay or backoff."""
+        result = await client.call_tool(name, arguments)
+        for attempt in range(self.max_retries):
+            if not result.is_error or not TRANSIENT.search(_text(result)):
+                break
+            hint = RETRY_AFTER.search(_text(result))
+            await anyio.sleep(float(hint.group(1)) + 0.05 if hint else 0.2 * 2**attempt)
+            result = await client.call_tool(name, arguments)
+        return result
+
+
+def _valid_ticket(data: Any, ticket_id: int) -> bool:
+    return (
+        isinstance(data, dict)
+        and data.get("id") == ticket_id
+        and data.get("status") in STATUSES
+        and isinstance(data.get("title"), str)
+        and isinstance(data.get("customer"), str)
+        and "@" in data["customer"]
+    )
+
+
+def _text(result: types.CallToolResult) -> str:
+    return " ".join(getattr(block, "text", "") for block in result.content)

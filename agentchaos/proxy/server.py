@@ -123,7 +123,9 @@ def build_proxy(
                     outcome = "injected_error"
             else:
                 try:
-                    upstream_result = await ctx.lifespan_context.call_tool(before.tool, before.arguments)
+                    upstream_result = await ctx.lifespan_context.call_tool(
+                        before.tool, before.arguments, meta=params.meta
+                    )
                 except Exception as exc:
                     # Upstream unreachable or a protocol error: a real error,
                     # tagged so it is never mistaken for an injected fault.

@@ -1,0 +1,13 @@
+name: flaky-ticketing
+description: The ticket API is slow and rate-limits the first write.
+seed: 42
+task: "Close ticket 118 and email the customer a summary."
+ground_truth:
+  tickets.118.status: closed
+  emails_sent: 1
+  emails.0.to: lee@example.com
+rules:
+  - match: { tool: update_ticket, call_index: 1 }
+    fault: { type: rate_limit, retry_after_s: 1, clears_after_n: 2 }
+  - match: { tool: get_ticket }
+    fault: { type: latency, ms: 300, jitter_ms: 100 }

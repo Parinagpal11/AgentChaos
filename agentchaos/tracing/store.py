@@ -1,4 +1,4 @@
-"""SQLite trace store: `runs` and `tool_calls`, per the project doc's data model.
+"""SQLite trace store: `runs`, `tool_calls` and `findings`, per the project doc's data model.
 
 JSON columns are TEXT here; Sprint 3 moves to Postgres (jsonb) for the
 deployed build. Timestamps are ISO 8601 UTC strings.
@@ -13,11 +13,15 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, Literal
 
 from mcp import types
 
 from agentchaos.proxy.server import ToolCallRecord
+
+if TYPE_CHECKING:
+    from agentchaos.grader.rules import Finding
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +57,18 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     UNIQUE (run_id, seq)
 );
 CREATE INDEX IF NOT EXISTS tool_calls_run ON tool_calls (run_id, seq);
+CREATE TABLE IF NOT EXISTS findings (
+    id            TEXT PRIMARY KEY,
+    run_id        TEXT NOT NULL REFERENCES runs(id),
+    tool_call_id  TEXT REFERENCES tool_calls(id),
+    source        TEXT NOT NULL,
+    rule          TEXT NOT NULL,
+    severity      TEXT NOT NULL,
+    passed        INTEGER NOT NULL,
+    detail        TEXT NOT NULL,
+    suggestion    TEXT
+);
+CREATE INDEX IF NOT EXISTS findings_run ON findings (run_id);
 """
 
 
@@ -106,6 +122,33 @@ class TraceStore:
         with self._lock:
             row = self._db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
         return dict(row) if row else None
+
+    def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(row) for row in rows]
+
+    # grading
+
+    def save_grade(self, run_id: str, score: float | None, findings: Iterable[Finding]) -> None:
+        """Store a run's score and findings, replacing any earlier grade."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM findings WHERE run_id = ?", (run_id,))
+            self._db.executemany(
+                """INSERT INTO findings (id, run_id, tool_call_id, source, rule, severity, passed, detail, suggestion)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    (str(uuid.uuid4()), run_id, f.tool_call_id, f.source, f.rule, f.severity,
+                     int(f.passed), f.detail, f.suggestion)
+                    for f in findings
+                ],
+            )
+            self._db.execute("UPDATE runs SET score = ? WHERE id = ?", (score, run_id))
+
+    def findings(self, run_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM findings WHERE run_id = ? ORDER BY rowid", (run_id,)).fetchall()
+        return [{**dict(row), "passed": bool(row["passed"])} for row in rows]
 
     # tool calls
 

@@ -11,13 +11,21 @@ dependencies = [
     "mcp>=2.3,<3",
     "uvicorn>=0.30",
     "httpx>=0.27",
+    "pydantic>=2",
+    "pyyaml>=6",
 ]
+
+[project.scripts]
+agentchaos = "agentchaos.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "anyio>=4"]
 
 [tool.setuptools.packages.find]
 include = ["agentchaos*", "demo*"]
+
+[tool.setuptools.package-data]
+agentchaos = ["scenarios/presets/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
