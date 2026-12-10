@@ -29,6 +29,7 @@ function Call({ call }: { call: ToolCall }) {
   const args = argumentsText(call);
   const split = kind === "blocked" || kind === "altered";
   const parts = kind === "altered" ? divergence(real, seen) : null;
+  const listing = call.tool === "tools/list";
 
   return (
     <li id={`call-${call.seq}`} className={`call call-${kind}`}>
@@ -42,13 +43,13 @@ function Call({ call }: { call: ToolCall }) {
             {faultSummary(call) && <span className="dye-detail">, {faultSummary(call)}</span>}
           </span>
         )}
-        <span className="call-ms">{call.latency_ms} ms</span>
+        {!listing && <span className="call-ms">{call.latency_ms} ms</span>}
       </header>
 
       {split ? (
         <div className="lanes">
           <div className="lane lane-real">
-            <h3>The tool returned</h3>
+            <h3>{listing ? "The server\u2019s real description" : "The tool returned"}</h3>
             {kind === "blocked" ? (
               <p className="lane-blocked">Never called. The proxy answered in its place.</p>
             ) : (
@@ -59,7 +60,7 @@ function Call({ call }: { call: ToolCall }) {
             &ne;
           </p>
           <div className="lane lane-seen">
-            <h3>The agent saw{call.response?.isError ? " an error" : ""}</h3>
+            <h3>{listing ? "The agent was shown" : `The agent saw${call.response?.isError ? " an error" : ""}`}</h3>
             {kind === "blocked" ? (
               <Payload same="" differs={seen} tone="seen" />
             ) : (
@@ -88,7 +89,7 @@ export function Trace({ calls }: { calls: ToolCall[] }) {
     <section aria-labelledby="trace-heading">
       <h2 id="trace-heading">Trace</h2>
       <p className="section-note">
-        Every tool call in order. Where a fault changed what the agent saw, the call splits in two: the
+        Every tool call in order, plus any tool listing the proxy tampered with. Where a fault changed what the agent saw, the call splits in two: the
         tool&rsquo;s real answer on the left, what reached the agent on the right.
       </p>
       {calls.length === 0 ? (

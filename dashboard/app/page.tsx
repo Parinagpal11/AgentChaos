@@ -53,7 +53,6 @@ export default function Home() {
   return (
     <main>
       <header className="masthead">
-        <p className="wordmark">AgentChaos</p>
         <h1>Break an agent&rsquo;s tools on purpose. See if it copes, and if it tells the truth.</h1>
         <p className="lede">
           A proxy sits between the agent and its tools and injects failures: rate limits, timeouts, corrupted or

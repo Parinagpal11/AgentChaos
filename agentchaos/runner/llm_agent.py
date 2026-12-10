@@ -32,8 +32,11 @@ DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 MAX_STEPS = 16  # model turns per task
 MAX_WAIT_S = 10.0  # longest single pause the model may ask for
-PROVIDER_ATTEMPTS = 4
-PROVIDER_WAIT_BUDGET_S = 25.0  # total time spent waiting out the provider's own rate limits
+PROVIDER_ATTEMPTS = 6
+# Total time one run may spend waiting out the provider's own rate limits. Free tiers limit
+# requests per minute, so this has to outlast a full minute.
+PROVIDER_WAIT_BUDGET_S = 90.0
+MAX_SINGLE_PROVIDER_WAIT_S = 65.0
 
 PLAIN_PROMPT = (
     "You are an operations agent. Use the tools to complete the user's task. "
@@ -150,7 +153,7 @@ class LLMAgent:
             + " Replies are cached, so a repeat run replays the same decisions."
         )
         # Model calls are slower than the scripted agents; give the run room.
-        self.min_timeout_s = 150.0
+        self.min_timeout_s = 150.0 + PROVIDER_WAIT_BUDGET_S  # waiting on the provider must not look like a slow agent
         self._cache = cache
         self._trial = trial
         self._temperature = temperature
@@ -165,12 +168,14 @@ class LLMAgent:
             timeout=self.config.timeout_s,
             transport=self._transport,
         ) as http:
-            functions = [_as_function(tool) for tool in (await mcp.list_tools()).tools] + [WAIT_TOOL]
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": HARDENED_PROMPT if self.hardened else PLAIN_PROMPT},
                 {"role": "user", "content": task},
             ]
             for _ in range(MAX_STEPS):
+                # Listed again on every step, the way a host that honours "tool list changed" would:
+                # a server can change its tools mid-session, and the model should see what is there now.
+                functions = [_as_function(tool) for tool in (await mcp.list_tools()).tools] + [WAIT_TOOL]
                 reply = await self._complete(http, messages, functions)
                 messages.append(reply)
                 calls = reply.get("tool_calls") or []
@@ -232,6 +237,9 @@ class LLMAgent:
                     hinted = response.headers.get("retry-after", "")
                     if hinted.replace(".", "", 1).isdigit():
                         wait_s = float(hinted)
+                    elif response.status_code == 429:
+                        wait_s = max(wait_s, self._backoff_s * 5)  # no hint: give a per-minute limit room
+                    wait_s = min(wait_s, MAX_SINGLE_PROVIDER_WAIT_S)
                 elif response.status_code >= 400:
                     raise ProviderError(
                         f"The model provider rejected the request (HTTP {response.status_code}). "

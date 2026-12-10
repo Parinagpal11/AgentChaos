@@ -146,8 +146,8 @@ async def test_a_rate_limited_provider_is_retried():
     ("responses", "message"),
     [
         ([httpx.Response(401)], "rejected the request (HTTP 401)"),
-        ([httpx.Response(500)] * 4, "kept failing (HTTP 500)"),
-        ([httpx.Response(200, json={"unexpected": True})] * 4, "was not a chat completion"),
+        ([httpx.Response(500)] * 6, "kept failing (HTTP 500)"),
+        ([httpx.Response(200, json={"unexpected": True})] * 6, "was not a chat completion"),
     ],
 )
 async def test_a_failing_provider_makes_the_run_inconclusive_not_a_failed_agent(responses, message):

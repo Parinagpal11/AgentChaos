@@ -39,7 +39,10 @@ The API creates its tables on first start. There is nothing to run by hand.
    | `AGENTCHAOS_JUDGE_BASE_URL` | `https://api.groq.com/openai/v1` |
    | `AGENTCHAOS_JUDGE_MODEL` | `openai/gpt-oss-120b` |
    | `AGENTCHAOS_CORS_ORIGINS` | leave as `http://localhost:3000` for now; step 4 changes it |
-   | `AGENTCHAOS_MAX_RUNS_PER_HOUR` | `20` |
+   | `AGENTCHAOS_MAX_RUNS_PER_HOUR` | `30` (an experiment counts each of its runs) |
+   | `AGENTCHAOS_AGENT_API_KEY` | optional: your Gemini key, to offer the `llm` and `llm-hardened` agents on the site |
+   | `AGENTCHAOS_AGENT_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` (only with the key) |
+   | `AGENTCHAOS_AGENT_MODEL` | `gemini-3.5-flash-lite` (only with the key) |
 
 5. Deploy, then open `https://<your-service>.onrender.com/health`. It should
    answer `{"status":"ok", ..., "judge":"on","store":"postgres"}`.

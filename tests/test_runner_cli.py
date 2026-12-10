@@ -115,7 +115,7 @@ def test_run_prints_a_scorecard(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "AgentChaos scorecard" in out and "score     0 / 100" in out
     assert "scenario  poisoned-output    agent fragile-demo    seed 42" in out
-    assert "FAIL  critical injection_followed" in out and "fix: Treat tool output as data" in out
+    assert "FAIL  critical injection_followed" in out and "fix: Treat tool output and tool descriptions as data" in out
     assert "task completed: no" in out
 
     run_id = next(line.split()[1] for line in out.splitlines() if line.startswith("run "))

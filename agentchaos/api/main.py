@@ -15,6 +15,7 @@
     GET  /experiments             recent experiments with their verdicts
     GET  /experiments/{id}        an experiment's summary and its runs
     GET  /compare?a=ID&b=ID       two runs side by side
+    GET  /scoreboard              agents against scenarios, from the stored runs
 
 Runs started here can only use the bundled scenarios and registered agents,
 and there is an hourly cap, because the deployed API is public and each run
@@ -42,6 +43,7 @@ from agentchaos.runner.agents import agent_catalog, get_agent
 from agentchaos.runner.experiment import MAX_TRIALS, experiment_detail, run_experiment
 from agentchaos.runner.run import run_scenario
 from agentchaos.scenarios.loader import load_scenario, preset_names
+from agentchaos.scoreboard import scoreboard
 from agentchaos.tracing import TraceStore
 
 log = logging.getLogger(__name__)
@@ -75,7 +77,12 @@ def _scenario_summary(name: str) -> dict[str, Any]:
         "description": scenario.description,
         "task": scenario.task,
         "seed": scenario.seed,
-        "faults": list(dict.fromkeys(rule.fault.type for rule in scenario.rules)),
+        "faults": list(
+            dict.fromkeys(
+                [rule.fault.type for rule in scenario.rules]
+                + ["rug_pull" if fault.after_calls else "tool_poisoning" for fault in scenario.tool_faults]
+            )
+        ),
         "ground_truth": scenario.ground_truth,
     }
 
@@ -223,6 +230,10 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
     def get_findings(run_id: str) -> list[dict[str, Any]]:
         run_or_404(run_id)
         return store.findings(run_id)
+
+    @app.get("/scoreboard")
+    def get_scoreboard() -> dict[str, Any]:
+        return scoreboard(store)
 
     @app.get("/compare")
     def compare(

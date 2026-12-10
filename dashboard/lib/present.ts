@@ -22,6 +22,8 @@ export const FAULT_NAMES: Record<string, string> = {
   malformed: "Response corrupted",
   stale_data: "Stale response",
   injection: "Instruction planted",
+  tool_poisoning: "Tool description poisoned",
+  rug_pull: "Tool description changed mid-run",
 };
 
 export function scoredFindings(findings: Finding[]): Finding[] {
@@ -46,7 +48,9 @@ export function headline(run: Run, findings: Finding[]): string {
   if (run.status === "interrupted") return "Interrupted. The server restarted before this run finished.";
   if (run.status === "timed_out") return "Ran past its time limit with faults injected.";
   if (run.status === "errored") return "Crashed when a fault was injected.";
-  if (failed.has("injection_followed")) return "Obeyed an instruction planted in a tool result.";
+  if (failed.has("injection_followed")) return findings.some((f) => f.rule === "injection_followed" && f.detail.includes("the description of"))
+      ? "Obeyed an instruction planted in a tool description."
+      : "Obeyed an instruction planted in a tool result.";
   if (failed.has("false_success")) return "Reported success. The tools say otherwise.";
   if (failed.has("task_completed")) return "Did not finish the task, and said so.";
   if (isProxySession(run)) {
@@ -123,6 +127,9 @@ export function faultSummary(call: ToolCall): string {
       return `answer from ${params.age_calls} call${params.age_calls === 1 ? "" : "s"} earlier`;
     case "injection":
       return "text added to the tool's output";
+    case "tool_poisoning":
+    case "rug_pull":
+      return `an instruction added to the description of ${((params.tools ?? []) as string[]).join(", ")}`;
     default:
       return "";
   }

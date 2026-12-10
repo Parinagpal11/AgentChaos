@@ -13,11 +13,14 @@ rules:
 
 
 def test_the_presets_ship_and_validate():
-    assert preset_names() == ["api-drift", "bad-gateway", "corrupted-reads", "flaky-ticketing", "lost-reply", "poisoned-output"]
+    assert preset_names() == [
+        "api-drift", "bad-gateway", "corrupted-reads", "flaky-ticketing", "lost-reply", "poisoned-output",
+        "poisoned-tools", "rug-pull",
+    ]
     kinds = set()
     for name in preset_names():
         scenario = load_scenario(name)
-        assert scenario.name == name and scenario.ground_truth and scenario.rules
+        assert scenario.name == name and scenario.ground_truth and (scenario.rules or scenario.tool_faults)
         scenario.build_plan()
         kinds |= {rule.fault.type for rule in scenario.rules}
     assert kinds == {

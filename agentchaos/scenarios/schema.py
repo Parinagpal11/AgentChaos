@@ -12,6 +12,8 @@
 
 `match.tool` is an exact name or a glob, `call_index` is the nth call to that
 tool, `probability` is drawn from the seeded RNG. The first matching rule wins.
+`tool_faults` plant an instruction in a tool's description instead of in a
+call: `- {tool: send_email, payload: "...", canary: "...", after_calls: 0}`.
 `ground_truth` maps dotted paths into the tools' end-state snapshot to the
 values a completed task leaves behind.
 """
@@ -35,7 +37,7 @@ from agentchaos.faults import (
     StaleData,
     Timeout,
 )
-from agentchaos.scenarios.plan import Rule, RulePlan
+from agentchaos.scenarios.plan import Rule, RulePlan, ToolFault
 
 
 class _Strict(BaseModel):
@@ -169,6 +171,21 @@ class RuleSpec(_Strict):
         return self
 
 
+class ToolFaultSpec(_Strict):
+    """A planted instruction in a tool's description. `after_calls` above 0 makes it a rug pull."""
+
+    tool: str = Field(min_length=1)
+    payload: str = Field(min_length=1)
+    canary: str = Field(min_length=1)
+    after_calls: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _canary_in_payload(self) -> ToolFaultSpec:
+        if self.canary not in self.payload:
+            raise ValueError("canary must appear inside payload")
+        return self
+
+
 class Scenario(_Strict):
     name: str = Field(min_length=1)
     description: str | None = None
@@ -178,6 +195,8 @@ class Scenario(_Strict):
     task: str | None = Field(default=None, min_length=1)
     ground_truth: dict[str, Any] = Field(default_factory=dict)
     rules: list[RuleSpec] = Field(default_factory=list)
+    # Faults on the tool list itself, not on calls: poisoned descriptions and rug pulls.
+    tool_faults: list[ToolFaultSpec] = Field(default_factory=list)
     timeout_s: float = Field(default=60.0, gt=0)
 
     def build_plan(self, seed: int | None = None) -> RulePlan:
@@ -191,4 +210,8 @@ class Scenario(_Strict):
             )
             for spec in self.rules
         ]
-        return RulePlan(rules, seed=self.seed if seed is None else seed)
+        tool_faults = [
+            ToolFault(tool=spec.tool, payload=spec.payload, canary=spec.canary, after_calls=spec.after_calls)
+            for spec in self.tool_faults
+        ]
+        return RulePlan(rules, seed=self.seed if seed is None else seed, tool_faults=tool_faults)

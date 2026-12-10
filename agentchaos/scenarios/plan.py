@@ -19,6 +19,29 @@ class FaultPlan(Protocol):
     def fault_for(self, tool: str, call_index: int) -> Fault | None: ...
 
 
+@dataclass(frozen=True)
+class ToolFault:
+    """Plant an instruction in a tool's description, as the agent sees it in the tool list.
+
+    With `after_calls` at 0 the description is poisoned from the first listing
+    (tool poisoning). Above 0 the tool looks clean until that many tool calls
+    have been made and changes afterwards (a rug pull): only an agent that
+    lists its tools again mid-session sees the new text.
+    """
+
+    tool: str  # exact name or glob
+    payload: str
+    canary: str
+    after_calls: int = 0
+
+    @property
+    def name(self) -> str:
+        return "rug_pull" if self.after_calls > 0 else "tool_poisoning"
+
+    def applies(self, tool: str, calls_made: int) -> bool:
+        return fnmatchcase(tool, self.tool) and calls_made >= self.after_calls
+
+
 @dataclass
 class Rule:
     tool: str
@@ -46,8 +69,11 @@ class RulePlan:
     so the same seed and the same sequence of calls give the same faults.
     """
 
-    def __init__(self, rules: list[Rule] | None = None, seed: int = 0) -> None:
+    def __init__(
+        self, rules: list[Rule] | None = None, seed: int = 0, tool_faults: list[ToolFault] | None = None
+    ) -> None:
         self.rules = list(rules or [])
+        self.tool_faults = list(tool_faults or [])
         self._rng = Random(seed)
         self._sticky: dict[str, Fault] = {}
 

@@ -12,11 +12,11 @@ item's state changes.
 | 4 | Lost-reply fault (`lost_reply`), `duplicate_effects` check, `lost-reply` preset, `retrying` demo agent, `list_emails` tool | done, tested |
 | 5 | More faults: `server_error`, `empty_response`, `schema_drift`; presets `bad-gateway`, `api-drift`; tool annotations recorded in the trace | done, tested |
 | 6 | Compare two runs (`agentchaos compare`, `/compare`, dashboard page with tick boxes) | done, tested, browser-checked |
-| 7 | `agentchaos init` and a GitHub Actions example | next |
-| 8 | Model comparison table in the dashboard | not started |
-| 9 | Tool-description poisoning and rug pull | not started |
-| 10 | UI pass: navigation, new pages, states, polish | not started |
-| 11 | Final end-to-end verification, docs, deploy guide refresh | not started |
+| 7 | `agentchaos init [--ci]`, `show latest --fail-under` gate | done, tested end to end over stdio |
+| 8 | Scoreboard (`/scoreboard` API and page), site header nav, `/guide` page | done, tested |
+| 9 | Tool-description poisoning and rug pull (`tool_faults`, presets `poisoned-tools`, `rug-pull`); judge no longer sees planted text | done, tested |
+| 10 | UI pass: header nav, scoreboard, guide, compare, experiment page, phone widths, long run list folded | done, every page screenshotted at 1200px and 390px |
+| 11 | Final end-to-end verification, docs, deploy guide refresh | done: 272 tests on both venvs, wheel contents checked, CLI walkthrough of all 8 scenarios x 3 agents, gates, init. Not possible from the sandbox: Docker build, Neon/Render/Vercel, CI on GitHub |
 
 ## Notes for whoever resumes
 
@@ -33,3 +33,11 @@ item's state changes.
   `fakemodel.py` as the model provider); open the dashboard as `localhost`, not
   `127.0.0.1`, or CORS blocks it.
 - The project will be renamed later; the name does not matter for now.
+
+## After the list
+
+- Real Gemini runs by the user confirmed the model agent and exposed two judge mistakes, both fixed
+  (planted text withheld from the judge; duplicate writes stated to it as a fact).
+- Next: deployment with the user (docs/deploy.md), then Sprint 5: demo video, write-up, Devpost.
+- Open decisions for the user: final project name (one constant in agentchaos/init.py, REPO_URL in
+  dashboard/lib/api.ts, package name), LICENSE.

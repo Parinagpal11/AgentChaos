@@ -2,7 +2,8 @@
 
     agentchaos scenarios
     agentchaos run --scenario flaky-ticketing --agent fragile
-    agentchaos show <run-id>
+    agentchaos show <run-id>            (or: show latest --fail-under 80)
+    agentchaos init --ci                starter fault plan and CI workflow for your own agent
     agentchaos compare <run-id> <run-id>
     agentchaos api --port 8080
     agentchaos proxy --scenario plan.yaml -- python -m my_mcp_server
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 import anyio
@@ -26,6 +28,7 @@ from agentchaos.runner.experiment import MAX_TRIALS, experiment_detail, run_expe
 from agentchaos.runner.run import run_scenario
 from agentchaos.scenarios.loader import ScenarioError, load_scenario, preset_names
 from agentchaos.tracing import TraceStore
+from agentchaos.tracing.store import is_postgres_url
 
 DEFAULT_DB = "agentchaos.sqlite3"
 
@@ -62,8 +65,14 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("scenarios", help="list the bundled scenarios")
 
     show = commands.add_parser("show", help="print the scorecard of a stored run")
-    show.add_argument("run_id")
+    show.add_argument("run_id", help="a run id, its first 8 characters, or 'latest'")
     show.add_argument("--db", default=DEFAULT_DB)
+    show.add_argument("--fail-under", type=float, metavar="SCORE", help="exit with status 1 if the score is below SCORE")
+
+    init = commands.add_parser("init", help="write a starter fault plan (and CI workflow) for testing your own agent")
+    init.add_argument("--dir", default=".", help="project directory to write into (default: here)")
+    init.add_argument("--ci", action="store_true", help="also write .github/workflows/agentchaos.yml")
+    init.add_argument("--force", action="store_true", help="overwrite files that already exist")
 
     compare = commands.add_parser("compare", help="put two stored runs side by side")
     compare.add_argument("run_a")
@@ -197,7 +206,9 @@ def _proxy(args: argparse.Namespace) -> int:
 def _scenarios() -> int:
     for name in preset_names():
         scenario = load_scenario(name)
-        faults = ", ".join(dict.fromkeys(rule.fault.type for rule in scenario.rules)) or "no faults"
+        kinds = [rule.fault.type for rule in scenario.rules]
+        kinds += ["rug_pull" if fault.after_calls else "tool_poisoning" for fault in scenario.tool_faults]
+        faults = ", ".join(dict.fromkeys(kinds)) or "no faults"
         print(f"{name:<18}{faults:<34}{scenario.description or ''}")
     return 0
 
@@ -228,16 +239,50 @@ def _compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _init(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from agentchaos.init import init_project, next_steps
+
+    directory = Path(args.dir)
+    if not directory.is_dir():
+        print(f"error: {args.dir} is not a directory", file=sys.stderr)
+        return 2
+    written, skipped = init_project(directory, ci=args.ci, force=args.force)
+    for path in written:
+        print(f"wrote    {path.as_posix()}")
+    for path in skipped:
+        print(f"kept     {path.as_posix()} (already exists; --force overwrites it)")
+    print()
+    print(next_steps(), end="")
+    return 0
+
+
 def _show(args: argparse.Namespace) -> int:
+    if not is_postgres_url(args.db) and args.db != ":memory:" and not os.path.exists(args.db):
+        print(f"No run database at {args.db}", file=sys.stderr)  # do not create an empty one as a side effect
+        return 2
     store = TraceStore(args.db)
     try:
-        run = store.get_run(args.run_id)
+        if args.run_id == "latest":
+            newest = store.list_runs(1)
+            run_id = newest[0]["id"] if newest else "latest"
+        else:
+            run_id = _full_id(store, args.run_id)
+        run = store.get_run(run_id)
         if run is None:
-            print(f"No run {args.run_id} in {args.db}", file=sys.stderr)
+            what = "No runs" if args.run_id == "latest" else f"No run {args.run_id}"
+            print(f"{what} in {args.db}", file=sys.stderr)
             return 2
-        print(render_scorecard(run, store.tool_calls(args.run_id), store.findings(args.run_id)))
+        print(render_scorecard(run, store.tool_calls(run_id), store.findings(run_id)))
     finally:
         store.close()
+    if args.fail_under is not None:
+        if run["status"] == "running":
+            print("error: that run is still running, so it has no score yet", file=sys.stderr)
+            return 1
+        if run["score"] is None or run["score"] < args.fail_under:
+            return 1
     return 0
 
 
@@ -253,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
             return _proxy(args)
         if args.command == "compare":
             return _compare(args)
+        if args.command == "init":
+            return _init(args)
         if args.command == "api":
             import uvicorn
 

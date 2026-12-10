@@ -72,6 +72,22 @@ export type Comparison = {
   first_difference: number | null;
 };
 
+export type ScoreboardCell = {
+  agent: string;
+  scenario: string;
+  runs: number;
+  run: { id: string; score: number | null; status: Run["status"]; started_at: string } | null;
+  experiment: {
+    id: string;
+    verdict: ExperimentSummary["verdict"];
+    pass_rate: number | null;
+    trials_graded: number;
+    trials_passed: number;
+    score_mean: number | null;
+  } | null;
+};
+export type Scoreboard = { agents: string[]; scenarios: string[]; cells: ScoreboardCell[] };
+
 export type ExperimentListing = { experiment: Experiment; summary: ExperimentSummary };
 /** `passed` is null while a run has no result. */
 export type ExperimentRun = Run & { passed: boolean | null };
@@ -160,6 +176,7 @@ export const api = {
   runs: () => request<Run[]>("/runs?limit=50&standalone=true"),
   compare: (a: string, b: string) =>
     request<Comparison>(`/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
+  scoreboard: () => request<Scoreboard>("/scoreboard"),
   experiments: () => request<ExperimentListing[]>("/experiments?limit=20"),
   experiment: (id: string) => request<ExperimentDetail>(`/experiments/${encodeURIComponent(id)}`),
   startExperiment: (body: { agent: string; scenario: string; trials: number }) =>
