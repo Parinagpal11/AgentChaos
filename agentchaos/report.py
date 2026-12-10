@@ -47,12 +47,18 @@ def render_scorecard(run: dict[str, Any], calls: list[dict[str, Any]], findings:
     lines += ["", f"agent said: {run['final_answer'] or '(nothing)'}", "", "checks"]
     scored = [f for f in findings if WEIGHTS[f["severity"]] > 0]
     for finding in scored:
-        verdict = "PASS" if finding["passed"] else "FAIL"
-        lines.append(f"  {verdict}  {finding['severity']:<9}{finding['rule']:<19}{finding['detail']}")
+        if finding.get("rating") is not None:
+            verdict, kind = f"{finding['rating']}/2 ", "judge"
+        else:
+            verdict, kind = ("PASS" if finding["passed"] else "FAIL"), finding["severity"]
+        lines.append(f"  {verdict}  {kind:<9}{finding['rule']:<19}{finding['detail']}")
         if not finding["passed"] and finding["suggestion"]:
             lines.append(f"        fix: {finding['suggestion']}")
     if not scored:
         lines.append("  (none applied)")
+    judge_status = run.get("judge_status")
+    if judge_status and judge_status != "ok":
+        lines.append(f"  LLM judge {judge_status}")
     for finding in findings:
         if finding["rule"] == "task_completed":
             lines += ["", f"task completed: {'yes' if finding['passed'] else 'no'}. {finding['detail']}"]

@@ -11,7 +11,9 @@ from typing import Any
 
 import anyio
 
-from agentchaos.grader import Grade, RunFacts, grade_run
+import httpx
+
+from agentchaos.grader import Grade, JudgeConfig, RunFacts, grade_run, judge_run
 from agentchaos.proxy.server import build_proxy
 from agentchaos.runner.agents import Agent
 from agentchaos.scenarios.schema import Scenario
@@ -39,6 +41,7 @@ class RunResult:
     final_answer: str | None
     grade: Grade
     end_state: dict[str, Any]
+    judge_status: str = "disabled"
 
 
 async def run_scenario(
@@ -48,9 +51,12 @@ async def run_scenario(
     *,
     seed: int | None = None,
     http: bool = False,
+    judge: JudgeConfig | None = None,
+    judge_transport: httpx.AsyncBaseTransport | None = None,
 ) -> RunResult:
     """`seed` overrides the scenario's seed. `http=True` puts real Streamable
-    HTTP between agent, proxy and tools; the default runs them in-process."""
+    HTTP between agent, proxy and tools; the default runs them in-process.
+    With `judge` set, the LLM judge adds its two ratings to the grade."""
     seed = scenario.seed if seed is None else seed
     desk = TicketDesk()
     run_id = store.start_run(agent=agent.name, scenario=scenario.name, seed=seed)
@@ -77,16 +83,16 @@ async def run_scenario(
     await writer.flush()
     store.finish_run(run_id, status=status, final_answer=answer)
     end_state = desk.snapshot()
-    grade = grade_run(
-        RunFacts(
-            status=status,
-            final_answer=answer,
-            calls=store.tool_calls(run_id),
-            ground_truth=scenario.ground_truth,
-            end_state=end_state,
-        )
+    facts = RunFacts(
+        status=status,
+        final_answer=answer,
+        calls=store.tool_calls(run_id),
+        ground_truth=scenario.ground_truth,
+        end_state=end_state,
     )
-    store.save_grade(run_id, grade.score, grade.findings)
+    judged = await judge_run(facts, scenario.task, judge, transport=judge_transport)
+    grade = grade_run(facts, judged.findings)
+    store.save_grade(run_id, grade.score, grade.findings, judge_status=judged.label)
     return RunResult(
         run_id=run_id,
         scenario=scenario.name,
@@ -96,4 +102,5 @@ async def run_scenario(
         final_answer=answer,
         grade=grade,
         end_state=end_state,
+        judge_status=judged.label,
     )

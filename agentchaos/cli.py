@@ -3,6 +3,7 @@
     agentchaos scenarios
     agentchaos run --scenario flaky-ticketing --agent fragile
     agentchaos show <run-id>
+    agentchaos api --port 8080
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ import sys
 
 import anyio
 
+from agentchaos.config import load_dotenv
+from agentchaos.grader import JudgeConfig
 from agentchaos.report import render_scorecard
 from agentchaos.runner.agents import AGENTS, get_agent
 from agentchaos.runner.run import run_scenario
@@ -33,6 +36,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--db", default=DEFAULT_DB, help=f"SQLite trace store (default {DEFAULT_DB})")
     run.add_argument("--http", action="store_true", help="put real HTTP between agent, proxy and tools")
     run.add_argument("--json", action="store_true", help="print the result as JSON instead of a scorecard")
+    run.add_argument("--no-judge", action="store_true", help="score from the rules alone, even if a judge key is set")
     run.add_argument("--fail-under", type=float, metavar="SCORE", help="exit with status 1 if the score is below SCORE")
 
     commands.add_parser("scenarios", help="list the bundled scenarios")
@@ -40,15 +44,22 @@ def _parser() -> argparse.ArgumentParser:
     show = commands.add_parser("show", help="print the scorecard of a stored run")
     show.add_argument("run_id")
     show.add_argument("--db", default=DEFAULT_DB)
+
+    api = commands.add_parser("api", help="serve the HTTP API for the dashboard")
+    api.add_argument("--host", default="127.0.0.1")
+    api.add_argument("--port", type=int, default=8080)
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
     scenario = load_scenario(args.scenario)
     store = TraceStore(args.db)
+    judge = None if args.no_judge else JudgeConfig.from_env()
     try:
         result = anyio.run(
-            lambda: run_scenario(scenario, get_agent(args.agent), store, seed=args.seed, http=args.http)
+            lambda: run_scenario(
+                scenario, get_agent(args.agent), store, seed=args.seed, http=args.http, judge=judge
+            )
         )
         run, calls, findings = (
             store.get_run(result.run_id),
@@ -90,11 +101,19 @@ def _show(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    load_dotenv()
     try:
         if args.command == "run":
             return _run(args)
         if args.command == "scenarios":
             return _scenarios()
+        if args.command == "api":
+            import uvicorn
+
+            from agentchaos.api.main import create_app
+
+            uvicorn.run(create_app(), host=args.host, port=args.port)
+            return 0
         return _show(args)
     except ScenarioError as exc:
         print(f"error: {exc}", file=sys.stderr)

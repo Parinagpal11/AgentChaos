@@ -1,1 +1,1 @@
-"""HTTP API for the dashboard (Sprint 3)."""
+"""HTTP API for the dashboard: runs, traces, findings."""

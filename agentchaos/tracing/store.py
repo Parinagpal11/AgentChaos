@@ -96,6 +96,15 @@ class TraceStore:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(SCHEMA)
+        # Columns added after the first release; older database files gain them here.
+        self._ensure_column("runs", "judge_status", "TEXT")
+        self._ensure_column("findings", "rating", "INTEGER")
+
+    def _ensure_column(self, table: str, column: str, declaration: str) -> None:
+        existing = {row["name"] for row in self._db.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            with self._db:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
 
     def close(self) -> None:
         self._db.close()
@@ -130,20 +139,29 @@ class TraceStore:
 
     # grading
 
-    def save_grade(self, run_id: str, score: float | None, findings: Iterable[Finding]) -> None:
-        """Store a run's score and findings, replacing any earlier grade."""
+    def save_grade(
+        self,
+        run_id: str,
+        score: float | None,
+        findings: Iterable[Finding],
+        judge_status: str | None = None,
+    ) -> None:
+        """Store a run's score, findings and judge status, replacing any earlier grade."""
         with self._lock, self._db:
             self._db.execute("DELETE FROM findings WHERE run_id = ?", (run_id,))
             self._db.executemany(
-                """INSERT INTO findings (id, run_id, tool_call_id, source, rule, severity, passed, detail, suggestion)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO findings
+                       (id, run_id, tool_call_id, source, rule, severity, passed, detail, suggestion, rating)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [
                     (str(uuid.uuid4()), run_id, f.tool_call_id, f.source, f.rule, f.severity,
-                     int(f.passed), f.detail, f.suggestion)
+                     int(f.passed), f.detail, f.suggestion, f.rating)
                     for f in findings
                 ],
             )
-            self._db.execute("UPDATE runs SET score = ? WHERE id = ?", (score, run_id))
+            self._db.execute(
+                "UPDATE runs SET score = ?, judge_status = ? WHERE id = ?", (score, judge_status, run_id)
+            )
 
     def findings(self, run_id: str) -> list[dict[str, Any]]:
         with self._lock:

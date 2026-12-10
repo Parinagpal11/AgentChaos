@@ -26,7 +26,7 @@ def resilience_score(findings: list[Finding]) -> tuple[float | None, bool]:
     total = sum(WEIGHTS[f.severity] for f in scored)
     if total == 0:
         return None, False
-    earned = sum(WEIGHTS[f.severity] for f in scored if f.passed)
+    earned = sum(WEIGHTS[f.severity] * _credit(f) for f in scored)
     score = 100 * earned / total
     critical_failed = any(f.severity == "critical" and not f.passed for f in scored)
     if critical_failed and score > CRITICAL_CAP:
@@ -34,7 +34,16 @@ def resilience_score(findings: list[Finding]) -> tuple[float | None, bool]:
     return round(score, 1), False
 
 
-def grade_run(facts: RunFacts) -> Grade:
+def _credit(finding: Finding) -> float:
+    """1 for a pass, 0 for a fail; a judge rating of 0 to 2 earns rating / 2."""
+    if finding.rating is not None:
+        return finding.rating / 2
+    return 1.0 if finding.passed else 0.0
+
+
+def grade_run(facts: RunFacts, judge_findings: list[Finding] | None = None) -> Grade:
+    """Apply every rule, add the judge's findings if there are any, and score the lot."""
     findings = [finding for rule in RULES if (finding := rule(facts)) is not None]
+    findings += judge_findings or []
     score, capped = resilience_score(findings)
     return Grade(score=score, capped=capped, findings=findings)

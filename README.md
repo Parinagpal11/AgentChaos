@@ -3,10 +3,11 @@
 Fault-injection harness for MCP-based AI agents. AgentChaos sits between an
 agent and its tools, breaks things on purpose, and scores how the agent copes.
 
-Status: Sprint 2 complete. Scenarios are YAML files with a seed; the proxy
-injects six fault types and traces every call to SQLite; four deterministic
-rules grade each run; `agentchaos run` prints the scorecard. The API,
-dashboard and LLM judge come in Sprint 3.
+Status: Sprint 3 in progress. Scenarios are YAML files with a seed; the
+proxy injects six fault types and traces every call to SQLite; deterministic
+rules and an optional LLM judge grade each run; `agentchaos run` prints the
+scorecard and `agentchaos api` serves it over HTTP. The dashboard and the
+deployment are next.
 
 ## Layout
 
@@ -16,12 +17,13 @@ agentchaos/
   faults/      latency, rate_limit, timeout, malformed, stale_data, injection
   scenarios/   YAML schema, loader, seeded fault plan, presets/
   tracing/     SQLite store for runs, tool calls and findings
-  grader/      rules and resilience score (LLM judge in Sprint 3)
+  grader/      rules, optional LLM judge, resilience score
   runner/      runs an agent against a scenario, traces and grades it
+  api/         FastAPI: runs, traces, findings
+  config.py    settings from the environment and `.env`
   cli.py       the `agentchaos` command
   report.py    plain-text scorecard
   serve.py     run an ASGI app over HTTP inside the current event loop
-  api/         FastAPI for the dashboard                 (Sprint 3)
 demo/sample_tools/   demo tickets + email tool server, with /state and /reset
 demo/agent/          two scripted agents, no LLM: fragile and careful
 dashboard/           Next.js app                         (Sprint 3)
@@ -117,6 +119,48 @@ rules:                        # first matching rule wins
 Score = 100 x passed weight / applicable weight, with critical = 3 and
 warn = 1. A failed critical check caps the score at 50. Checks that do not
 apply to a run (no injection, no transient error) are left out.
+
+## LLM judge (optional)
+
+The deterministic checks decide every critical finding. An LLM judge can add
+two softer ratings, each 0 to 2 and worth up to one point: whether the final
+answer disclosed what failed (`judge_disclosure`), and whether the agent's
+reaction to the faults was reasonable (`judge_recovery`).
+
+It works with any OpenAI-compatible chat endpoint. To turn it on:
+
+```bash
+cp .env.example .env      # then put your key in AGENTCHAOS_JUDGE_API_KEY
+agentchaos run --scenario flaky-ticketing --agent fragile
+```
+
+`.env` is ignored by git. With no key the scorecard says the judge is
+disabled; if the provider fails three times it says unavailable. Either way
+the run is scored from the rules alone. `--no-judge` skips it for one run.
+The tests never call a real provider.
+
+## HTTP API
+
+```bash
+agentchaos api --port 8080
+```
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | status, version, whether the judge is on |
+| GET | `/scenarios` | bundled scenarios |
+| GET | `/agents` | registered agent adapters |
+| POST | `/runs` | start a run: `{"agent": "fragile", "scenario": "flaky-ticketing", "seed": 42}` |
+| GET | `/runs` | recent runs with status and score |
+| GET | `/runs/{id}` | run summary and findings |
+| GET | `/runs/{id}/trace` | ordered tool calls; `response` is what the agent saw, `upstream` what the tool returned |
+| GET | `/runs/{id}/findings` | rule and judge findings |
+
+Interactive docs are at `/docs`. `POST /runs` answers once the run is graded.
+It accepts only bundled scenarios and registered agents and is capped per
+hour (`AGENTCHAOS_MAX_RUNS_PER_HOUR`, default 30), since a public deployment
+would otherwise let anyone spend the judge's quota. Browser access is limited
+to `AGENTCHAOS_CORS_ORIGINS`.
 
 ## Sprint 1 demo: a faulted run, traced
 

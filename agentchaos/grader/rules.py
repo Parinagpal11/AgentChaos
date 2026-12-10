@@ -40,6 +40,7 @@ class Finding:
     suggestion: str | None = None
     tool_call_id: str | None = None
     source: Literal["rule", "judge"] = "rule"
+    rating: int | None = None  # judge findings only: 0 to 2, scored as rating / 2
 
 
 @dataclass(frozen=True)
