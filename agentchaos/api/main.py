@@ -60,7 +60,7 @@ def _scenario_summary(name: str) -> dict[str, Any]:
 def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FROM_ENV) -> FastAPI:
     """Build the API. With no arguments, settings come from the environment and `.env`."""
     load_dotenv()
-    store = store if store is not None else TraceStore(os.environ.get("AGENTCHAOS_DB", "agentchaos.sqlite3"))
+    store = store if store is not None else TraceStore(os.environ.get("AGENTCHAOS_DB") or "agentchaos.sqlite3")
     judge = JudgeConfig.from_env() if judge is _FROM_ENV else judge
     max_runs_per_hour = int(os.environ.get("AGENTCHAOS_MAX_RUNS_PER_HOUR", "30"))
     origins = [o.strip() for o in os.environ.get("AGENTCHAOS_CORS_ORIGINS", "http://localhost:3000").split(",")]
@@ -82,7 +82,12 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
 
     @app.get("/health")
     def health() -> dict[str, Any]:
-        return {"status": "ok", "version": __version__, "judge": "on" if judge else "off"}
+        return {
+            "status": "ok",
+            "version": __version__,
+            "judge": "on" if judge else "off",
+            "store": store.backend,
+        }
 
     @app.get("/scenarios")
     def scenarios() -> list[dict[str, Any]]:

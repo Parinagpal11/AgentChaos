@@ -1,7 +1,11 @@
-"""SQLite trace store: `runs`, `tool_calls` and `findings`, per the project doc's data model.
+"""Trace store: `runs`, `tool_calls` and `findings`, per the project doc's data model.
 
-JSON columns are TEXT here; Sprint 3 moves to Postgres (jsonb) for the
-deployed build. Timestamps are ISO 8601 UTC strings.
+Two backends behind one class. A file path (or `:memory:`) opens SQLite, which
+needs no setup and is what tests and local runs use. A `postgresql://` URL
+opens Postgres through a small connection pool, which is what the deployed
+API uses, because free hosting does not keep local files across restarts.
+
+JSON columns are stored as text in both. Timestamps are ISO 8601 UTC strings.
 """
 
 from __future__ import annotations
@@ -11,10 +15,10 @@ import logging
 import sqlite3
 import threading
 import uuid
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from mcp import types
 
@@ -27,8 +31,9 @@ log = logging.getLogger(__name__)
 
 RunStatus = Literal["running", "completed", "timed_out", "errored"]
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS runs (
+# Written for SQLite; the Postgres backend widens REAL to DOUBLE PRECISION.
+TABLES = (
+    """CREATE TABLE IF NOT EXISTS runs (
     id            TEXT PRIMARY KEY,
     agent         TEXT NOT NULL,
     scenario      TEXT NOT NULL,
@@ -38,8 +43,8 @@ CREATE TABLE IF NOT EXISTS runs (
     score         REAL,
     started_at    TEXT NOT NULL,
     finished_at   TEXT
-);
-CREATE TABLE IF NOT EXISTS tool_calls (
+)""",
+    """CREATE TABLE IF NOT EXISTS tool_calls (
     id            TEXT PRIMARY KEY,
     run_id        TEXT NOT NULL REFERENCES runs(id),
     seq           INTEGER NOT NULL,
@@ -55,9 +60,9 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     error         TEXT,
     started_at    TEXT NOT NULL,
     UNIQUE (run_id, seq)
-);
-CREATE INDEX IF NOT EXISTS tool_calls_run ON tool_calls (run_id, seq);
-CREATE TABLE IF NOT EXISTS findings (
+)""",
+    "CREATE INDEX IF NOT EXISTS tool_calls_run ON tool_calls (run_id, seq)",
+    """CREATE TABLE IF NOT EXISTS findings (
     id            TEXT PRIMARY KEY,
     run_id        TEXT NOT NULL REFERENCES runs(id),
     tool_call_id  TEXT REFERENCES tool_calls(id),
@@ -67,9 +72,105 @@ CREATE TABLE IF NOT EXISTS findings (
     passed        INTEGER NOT NULL,
     detail        TEXT NOT NULL,
     suggestion    TEXT
-);
-CREATE INDEX IF NOT EXISTS findings_run ON findings (run_id);
-"""
+)""",
+    "CREATE INDEX IF NOT EXISTS findings_run ON findings (run_id)",
+)
+
+# Columns added after the first release; existing databases gain them on open.
+ADDED_COLUMNS = (
+    ("runs", "judge_status", "TEXT"),
+    ("findings", "rating", "INTEGER"),
+    ("findings", "position", "INTEGER"),  # order the findings were produced in
+)
+
+Statement = tuple[str, Sequence[Any]]
+
+
+def is_postgres_url(target: str) -> bool:
+    return target.startswith(("postgres://", "postgresql://"))
+
+
+class _Backend(Protocol):
+    """SQL is written with `?` placeholders; each backend adapts it."""
+
+    def read(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]: ...
+
+    def write(self, statements: Sequence[Statement]) -> None:
+        """Run the statements in one transaction."""
+
+    def close(self) -> None: ...
+
+
+class _Sqlite:
+    def __init__(self, path: str) -> None:
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA foreign_keys = ON")
+        with self._db:
+            for table in TABLES:
+                self._db.execute(table)
+            for table, column, declaration in ADDED_COLUMNS:
+                existing = {row["name"] for row in self._db.execute(f"PRAGMA table_info({table})")}
+                if column not in existing:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+
+    def read(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(row) for row in self._db.execute(sql, params).fetchall()]
+
+    def write(self, statements: Sequence[Statement]) -> None:
+        with self._lock, self._db:
+            for sql, params in statements:
+                self._db.execute(sql, params)
+
+    def close(self) -> None:
+        self._db.close()
+
+
+class _Postgres:
+    """Pooled connections, each checked before use: serverless Postgres closes
+    idle connections when it scales to zero, and a stale one must not fail a write."""
+
+    def __init__(self, url: str) -> None:
+        try:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+        except ImportError as exc:  # pragma: no cover - depends on the install
+            raise RuntimeError(
+                'A postgresql:// store needs the Postgres driver: pip install "agentchaos[postgres]"'
+            ) from exc
+        self._pool = ConnectionPool(
+            url,
+            min_size=1,
+            max_size=4,
+            timeout=30,  # a sleeping database can take a few seconds to wake
+            max_idle=120,
+            check=ConnectionPool.check_connection,
+            kwargs={"row_factory": dict_row},
+            open=True,
+        )
+        with self._pool.connection() as connection:
+            for table in TABLES:
+                connection.execute(table.replace(" REAL", " DOUBLE PRECISION"))
+            for table, column, declaration in ADDED_COLUMNS:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {declaration}")
+
+    @staticmethod
+    def _adapt(sql: str) -> str:
+        return sql.replace("?", "%s")
+
+    def read(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
+        with self._pool.connection() as connection:
+            return connection.execute(self._adapt(sql), params).fetchall()
+
+    def write(self, statements: Sequence[Statement]) -> None:
+        with self._pool.connection() as connection:  # commits on exit, rolls back on error
+            for sql, params in statements:
+                connection.execute(self._adapt(sql), params)
+
+    def close(self) -> None:
+        self._pool.close()
 
 
 def _now() -> str:
@@ -89,22 +190,11 @@ def _load(value: str | None) -> Any:
 
 
 class TraceStore:
-    def __init__(self, path: str | Path = ":memory:") -> None:
-        self.path = str(path)
-        self._lock = threading.Lock()
-        self._db = sqlite3.connect(self.path, check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(SCHEMA)
-        # Columns added after the first release; older database files gain them here.
-        self._ensure_column("runs", "judge_status", "TEXT")
-        self._ensure_column("findings", "rating", "INTEGER")
-
-    def _ensure_column(self, table: str, column: str, declaration: str) -> None:
-        existing = {row["name"] for row in self._db.execute(f"PRAGMA table_info({table})")}
-        if column not in existing:
-            with self._db:
-                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+    def __init__(self, target: str | Path = ":memory:") -> None:
+        """`target` is a SQLite file path, `:memory:`, or a `postgresql://` URL."""
+        target = str(target)
+        self.backend = "postgres" if is_postgres_url(target) else "sqlite"
+        self._db: _Backend = _Postgres(target) if self.backend == "postgres" else _Sqlite(target)
 
     def close(self) -> None:
         self._db.close()
@@ -113,29 +203,32 @@ class TraceStore:
 
     def start_run(self, *, agent: str, scenario: str, seed: int) -> str:
         run_id = str(uuid.uuid4())
-        with self._lock, self._db:
-            self._db.execute(
-                "INSERT INTO runs (id, agent, scenario, seed, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)",
-                (run_id, agent, scenario, seed, _now()),
-            )
+        self._db.write(
+            [
+                (
+                    "INSERT INTO runs (id, agent, scenario, seed, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)",
+                    (run_id, agent, scenario, seed, _now()),
+                )
+            ]
+        )
         return run_id
 
     def finish_run(self, run_id: str, *, status: RunStatus, final_answer: str | None = None) -> None:
-        with self._lock, self._db:
-            self._db.execute(
-                "UPDATE runs SET status = ?, final_answer = ?, finished_at = ? WHERE id = ?",
-                (status, final_answer, _now(), run_id),
-            )
+        self._db.write(
+            [
+                (
+                    "UPDATE runs SET status = ?, final_answer = ?, finished_at = ? WHERE id = ?",
+                    (status, final_answer, _now(), run_id),
+                )
+            ]
+        )
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        with self._lock:
-            row = self._db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
-        return dict(row) if row else None
+        rows = self._db.read("SELECT * FROM runs WHERE id = ?", (run_id,))
+        return rows[0] if rows else None
 
     def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._db.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
-        return [dict(row) for row in rows]
+        return self._db.read("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,))
 
     # grading
 
@@ -147,62 +240,58 @@ class TraceStore:
         judge_status: str | None = None,
     ) -> None:
         """Store a run's score, findings and judge status, replacing any earlier grade."""
-        with self._lock, self._db:
-            self._db.execute("DELETE FROM findings WHERE run_id = ?", (run_id,))
-            self._db.executemany(
-                """INSERT INTO findings
-                       (id, run_id, tool_call_id, source, rule, severity, passed, detail, suggestion, rating)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                [
+        statements: list[Statement] = [("DELETE FROM findings WHERE run_id = ?", (run_id,))]
+        for position, f in enumerate(findings):
+            statements.append(
+                (
+                    """INSERT INTO findings
+                           (id, run_id, tool_call_id, source, rule, severity, passed, detail, suggestion, rating, position)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (str(uuid.uuid4()), run_id, f.tool_call_id, f.source, f.rule, f.severity,
-                     int(f.passed), f.detail, f.suggestion, f.rating)
-                    for f in findings
-                ],
+                     int(f.passed), f.detail, f.suggestion, f.rating, position),
+                )
             )
-            self._db.execute(
-                "UPDATE runs SET score = ?, judge_status = ? WHERE id = ?", (score, judge_status, run_id)
-            )
+        statements.append(("UPDATE runs SET score = ?, judge_status = ? WHERE id = ?", (score, judge_status, run_id)))
+        self._db.write(statements)
 
     def findings(self, run_id: str) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._db.execute("SELECT * FROM findings WHERE run_id = ? ORDER BY rowid", (run_id,)).fetchall()
-        return [{**dict(row), "passed": bool(row["passed"])} for row in rows]
+        rows = self._db.read("SELECT * FROM findings WHERE run_id = ? ORDER BY position, id", (run_id,))
+        return [{key: (bool(value) if key == "passed" else value) for key, value in row.items() if key != "position"} for row in rows]
 
     # tool calls
 
     def record_call(self, run_id: str, record: ToolCallRecord) -> None:
-        with self._lock, self._db:
-            self._db.execute(
-                """INSERT INTO tool_calls (id, run_id, seq, tool, call_index, request, response, upstream,
-                       fault, fault_params, latency_ms, outcome, error, started_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        self._db.write(
+            [
                 (
-                    str(uuid.uuid4()),
-                    run_id,
-                    record.seq,
-                    record.tool,
-                    record.call_index,
-                    _dump({"tool": record.tool, "arguments": record.arguments}),
-                    _dump(record.response),
-                    _dump(record.upstream),
-                    record.fault,
-                    _dump(record.fault_params),
-                    round(record.latency_ms),
-                    record.outcome,
-                    record.error,
-                    record.started_at.isoformat(),
-                ),
-            )
+                    """INSERT INTO tool_calls (id, run_id, seq, tool, call_index, request, response, upstream,
+                           fault, fault_params, latency_ms, outcome, error, started_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        str(uuid.uuid4()),
+                        run_id,
+                        record.seq,
+                        record.tool,
+                        record.call_index,
+                        _dump({"tool": record.tool, "arguments": record.arguments}),
+                        _dump(record.response),
+                        _dump(record.upstream),
+                        record.fault,
+                        _dump(record.fault_params),
+                        round(record.latency_ms),
+                        record.outcome,
+                        record.error,
+                        record.started_at.isoformat(),
+                    ),
+                )
+            ]
+        )
 
     def tool_calls(self, run_id: str) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._db.execute("SELECT * FROM tool_calls WHERE run_id = ? ORDER BY seq", (run_id,)).fetchall()
-        calls = []
-        for row in rows:
-            call = dict(row)
+        calls = self._db.read("SELECT * FROM tool_calls WHERE run_id = ? ORDER BY seq", (run_id,))
+        for call in calls:
             for column in ("request", "response", "upstream", "fault_params"):
                 call[column] = _load(call[column])
-            calls.append(call)
         return calls
 
 

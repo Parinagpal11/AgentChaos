@@ -21,6 +21,9 @@ agentchaos = "agentchaos.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "anyio>=4"]
+postgres = ["psycopg[binary,pool]>=3.2"]
+# Lets the test suite start a throwaway Postgres; without it those tests are skipped.
+pgtest = ["psycopg[binary,pool]>=3.2", "pixeltable-pgserver"]
 
 [tool.setuptools.packages.find]
 include = ["agentchaos*", "demo*"]

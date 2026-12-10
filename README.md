@@ -3,11 +3,12 @@
 Fault-injection harness for MCP-based AI agents. AgentChaos sits between an
 agent and its tools, breaks things on purpose, and scores how the agent copes.
 
-Status: Sprint 3 in progress. Scenarios are YAML files with a seed; the
-proxy injects six fault types and traces every call to SQLite; deterministic
-rules and an optional LLM judge grade each run; `agentchaos run` prints the
-scorecard and `agentchaos api` serves it over HTTP. The dashboard and the
-deployment are next.
+Status: Sprint 3 code complete. Scenarios are YAML files with a seed; the
+proxy injects six fault types and traces every call; deterministic rules and
+an optional LLM judge grade each run. `agentchaos run` prints the scorecard,
+`agentchaos api` serves it over HTTP, and `dashboard/` shows it in the
+browser. Runs are stored in SQLite locally and Postgres when deployed.
+[docs/deploy.md](docs/deploy.md) covers the free deployment.
 
 ## Layout
 
@@ -16,7 +17,7 @@ agentchaos/
   proxy/       MCP proxy (server to the agent, client to the real tools)
   faults/      latency, rate_limit, timeout, malformed, stale_data, injection
   scenarios/   YAML schema, loader, seeded fault plan, presets/
-  tracing/     SQLite store for runs, tool calls and findings
+  tracing/     store for runs, tool calls and findings (SQLite or Postgres)
   grader/      rules, optional LLM judge, resilience score
   runner/      runs an agent against a scenario, traces and grades it
   api/         FastAPI: runs, traces, findings
@@ -26,7 +27,8 @@ agentchaos/
   serve.py     run an ASGI app over HTTP inside the current event loop
 demo/sample_tools/   demo tickets + email tool server, with /state and /reset
 demo/agent/          two scripted agents, no LLM: fragile and careful
-dashboard/           Next.js app                         (Sprint 3)
+dashboard/           Next.js app: start runs, verdict, checks, trace viewer
+Dockerfile           the API as a container
 scripts/             runnable spikes
 tests/
 docs/
@@ -161,6 +163,33 @@ It accepts only bundled scenarios and registered agents and is capped per
 hour (`AGENTCHAOS_MAX_RUNS_PER_HOUR`, default 30), since a public deployment
 would otherwise let anyone spend the judge's quota. Browser access is limited
 to `AGENTCHAOS_CORS_ORIGINS`.
+
+## Dashboard
+
+```bash
+agentchaos api --port 8080          # terminal 1
+cd dashboard && npm install && npm run dev   # terminal 2, then open http://localhost:3000
+```
+
+Pick a scenario and an agent and run it. A run's page shows what the agent
+said next to what the tools really hold, the checks with suggested fixes,
+and the trace. Where a fault changed what the agent saw, the call splits in
+two: the tool's real answer, and what reached the agent, with the difference
+highlighted.
+
+## Storage
+
+`AGENTCHAOS_DB` (or `--db`) is a SQLite file path by default. Give it a
+`postgresql://` URL to use Postgres instead:
+
+```bash
+pip install -e ".[postgres]"
+AGENTCHAOS_DB=postgresql://user:password@host/dbname agentchaos api
+```
+
+Tables are created on first use. `/health` reports which store is in use.
+The store tests run against both backends; the Postgres half needs
+`pip install -e ".[pgtest]"` and is skipped without it.
 
 ## Sprint 1 demo: a faulted run, traced
 

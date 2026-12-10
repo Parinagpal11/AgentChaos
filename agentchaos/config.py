@@ -3,7 +3,8 @@
     AGENTCHAOS_JUDGE_API_KEY     key for the LLM judge; without it the judge is off
     AGENTCHAOS_JUDGE_BASE_URL    OpenAI-compatible endpoint (default: Groq)
     AGENTCHAOS_JUDGE_MODEL       model id (default: openai/gpt-oss-120b)
-    AGENTCHAOS_DB                SQLite file for runs (default: agentchaos.sqlite3)
+    AGENTCHAOS_DB                where runs are stored: a SQLite file path, or a
+                                 postgresql:// URL (default: agentchaos.sqlite3)
     AGENTCHAOS_CORS_ORIGINS      comma-separated origins the API allows (default: http://localhost:3000)
     AGENTCHAOS_MAX_RUNS_PER_HOUR cap on runs started through the API (default: 30)
 """

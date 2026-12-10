@@ -23,7 +23,9 @@ def app():
 
 async def test_health_scenarios_and_agents(app):
     async with client(app) as http:
-        assert (await http.get("/health")).json() == {"status": "ok", "version": "0.0.1", "judge": "off"}
+        assert (await http.get("/health")).json() == {
+            "status": "ok", "version": "0.0.1", "judge": "off", "store": "sqlite",
+        }
         scenarios = (await http.get("/scenarios")).json()
         agents = (await http.get("/agents")).json()
     assert [s["name"] for s in scenarios] == ["corrupted-reads", "flaky-ticketing", "poisoned-output"]
