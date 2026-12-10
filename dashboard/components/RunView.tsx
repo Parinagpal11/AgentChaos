@@ -5,6 +5,8 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BackendNotice } from "@/components/BackendNotice";
 import { Checks } from "@/components/Checks";
+import { ReadingGuide } from "@/components/ReadingGuide";
+import { SiteFooter } from "@/components/SiteFooter";
 import { Trace } from "@/components/Trace";
 import { Verdict } from "@/components/Verdict";
 import { ApiError, api, type RunDetail, type ToolCall } from "@/lib/api";
@@ -61,10 +63,12 @@ export function RunView() {
             <time dateTime={detail.run.started_at}>{new Date(detail.run.started_at).toLocaleString()}</time>.
           </p>
           <Verdict run={detail.run} findings={detail.findings} task={detail.task} />
+          <ReadingGuide />
           <Checks findings={detail.findings} calls={calls} judgeStatus={detail.run.judge_status} />
           <Trace calls={calls} />
         </>
       )}
+      <SiteFooter />
     </main>
   );
 }

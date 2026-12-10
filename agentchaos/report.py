@@ -44,7 +44,9 @@ def render_scorecard(run: dict[str, Any], calls: list[dict[str, Any]], findings:
     if not calls:
         lines.append("     (no tool calls)")
 
-    lines += ["", f"agent said: {run['final_answer'] or '(nothing)'}", "", "checks"]
+    proxy_mode = (run.get("judge_status") or "").startswith("skipped: the proxy")
+    said = run["final_answer"] or ("(not recorded in proxy mode)" if proxy_mode else "(nothing)")
+    lines += ["", f"agent said: {said}", "", "checks"]
     scored = [f for f in findings if WEIGHTS[f["severity"]] > 0]
     for finding in scored:
         if finding.get("rating") is not None:

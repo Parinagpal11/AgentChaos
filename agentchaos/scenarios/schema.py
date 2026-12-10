@@ -120,7 +120,9 @@ class Scenario(_Strict):
     name: str = Field(min_length=1)
     description: str | None = None
     seed: int = 0
-    task: str = Field(min_length=1)
+    # A scenario without a task is a bare fault plan: usable with `agentchaos proxy`,
+    # where the user's own agent decides what to do, but not with `agentchaos run`.
+    task: str | None = Field(default=None, min_length=1)
     ground_truth: dict[str, Any] = Field(default_factory=dict)
     rules: list[RuleSpec] = Field(default_factory=list)
     timeout_s: float = Field(default=60.0, gt=0)

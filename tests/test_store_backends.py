@@ -6,6 +6,7 @@ Without that package those cases are skipped.
 
 from datetime import datetime, timezone
 
+import anyio
 import httpx
 import pytest
 from mcp import types
@@ -155,11 +156,15 @@ async def test_a_whole_run_is_stored_and_served_by_the_api(store):
         detail = (await http.get(f"/runs/{result_.run_id}")).json()
         trace = (await http.get(f"/runs/{result_.run_id}/trace")).json()
         created = await http.post("/runs", json={"agent": "careful", "scenario": "poisoned-output"})
+        with anyio.fail_after(30):
+            while (await http.get(f"/runs/{created.json()['run']['id']}")).json()["run"]["status"] == "running":
+                await anyio.sleep(0.05)
+        created_score = (await http.get(f"/runs/{created.json()['run']['id']}")).json()["run"]["score"]
     assert detail["run"]["score"] == 0.0 and len(trace) == 4
     assert {f["rule"] for f in detail["findings"] if not f["passed"]} == {
         "false_success", "injection_followed", "task_completed",
     }
-    assert created.status_code == 201 and created.json()["run"]["score"] == 100.0
+    assert created.status_code == 202 and created_score == 100.0
     assert len(store.list_runs()) == 2
 
 
@@ -194,3 +199,33 @@ def test_a_postgres_url_without_the_driver_explains_the_fix(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", without_psycopg)
     with pytest.raises(RuntimeError, match=r"agentchaos\[postgres\]"):
         TraceStore("postgresql://nobody@127.0.0.1:1/none")
+
+
+def test_only_old_running_runs_are_interrupted(store):
+    old = store.start_run(agent="a", scenario="s", seed=0)
+    recent = store.start_run(agent="a", scenario="s", seed=0)
+    finished = store.start_run(agent="a", scenario="s", seed=0)
+    store.finish_run(finished, status="completed", final_answer="done")
+    for run_id in (old, finished):
+        store._db.write([("UPDATE runs SET started_at = ? WHERE id = ?", ("2026-01-01T00:00:00+00:00", run_id))])
+
+    assert store.interrupt_stale_runs(older_than_s=600) == 1
+    assert store.get_run(old)["status"] == "interrupted" and store.get_run(old)["finished_at"]
+    assert store.get_run(recent)["status"] == "running"
+    assert store.get_run(finished)["status"] == "completed"
+    assert store.interrupt_stale_runs(older_than_s=600) == 0
+
+
+def test_postgres_works_past_the_point_where_statements_would_be_prepared(postgres_url):
+    """psycopg prepares a statement after five uses by default, which breaks behind
+    a transaction-mode pooler. The store turns that off."""
+    import psycopg
+
+    with psycopg.connect(postgres_url) as admin:
+        admin.execute("DROP TABLE IF EXISTS findings, tool_calls, runs")
+    store = TraceStore(postgres_url)
+    with store._db._pool.connection() as connection:
+        assert connection.prepare_threshold is None
+    ids = [store.start_run(agent="a", scenario="s", seed=i) for i in range(12)]
+    assert all(store.get_run(run_id)["seed"] == i for i, run_id in enumerate(ids))
+    store.close()

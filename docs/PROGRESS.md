@@ -1,0 +1,32 @@
+# Build progress
+
+Working list for the "match and beat the competitors" build. Each item is
+finished and tested before the next one starts. Update this file when an
+item's state changes.
+
+| # | Item | State |
+| --- | --- | --- |
+| 1 | `agentchaos proxy` for your own MCP server (stdio and HTTP) | done, tested |
+| 2 | Real LLM agent (OpenAI-compatible), cached replies, background runs with a live view | in progress |
+| 3 | Repeated trials with pass rates, no-fault baseline, inconclusive result | not started |
+| 4 | Lost-reply fault and duplicate-side-effect check | not started |
+| 5 | More faults: schema drift, empty response, server error | not started |
+| 6 | Compare two runs | not started |
+| 7 | `agentchaos init` and a GitHub Actions example | not started |
+| 8 | Model comparison table in the dashboard | not started |
+| 9 | Tool-description poisoning and rug pull | not started |
+| 10 | UI pass: navigation, new pages, states, polish | not started |
+| 11 | Final end-to-end verification, docs, deploy guide refresh | not started |
+
+## Notes for whoever resumes
+
+- Work happens in the user's folder; deleting files there is not permitted, so
+  never run git write commands or non-editable builds inside it. Build and
+  test copies in the sandbox home directory instead.
+- Test venv: `~/venv-ac` (Python 3.10) and `~/py312venv` (pinned set).
+  Dashboard scratch copy with node_modules: `~/dash`; copy sources back into
+  `dashboard/` after `npm run build` and `npm run lint` pass.
+- The user commits and pushes themselves. Give exact commands.
+- The user's keys live only in `.env`. Never print them.
+- Deployment (Neon, Render, Vercel) waits until the product is finished.
+- The project will be renamed later; the name does not matter for now.

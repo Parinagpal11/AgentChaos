@@ -91,6 +91,20 @@ Back on Render, set `AGENTCHAOS_CORS_ORIGINS` to the Vercel URL from step 3
 | Scorecards say "LLM judge unavailable: the provider answered HTTP 401" | Wrong or missing Groq key on Render |
 | "Run limit reached" | The hourly cap; raise `AGENTCHAOS_MAX_RUNS_PER_HOUR` or wait |
 
+## Security notes for the public deployment
+
+- The API has no login. Anyone can read every run and start new ones, so only
+  demo data belongs here.
+- Starting runs is limited to the bundled scenarios and agents, and capped per
+  hour by `AGENTCHAOS_MAX_RUNS_PER_HOUR`. The cap is per process and resets
+  when the service restarts.
+- The Groq key and the database URL live only in Render's environment
+  settings. Neither is returned by any endpoint or written to logs.
+- Browsers may call the API only from the origins in `AGENTCHAOS_CORS_ORIGINS`.
+  Other clients (curl, scripts) are not restricted by this.
+- A run the service was in the middle of when it restarted is marked
+  "interrupted" at the next start.
+
 ## Run the container locally (optional)
 
 ```bash

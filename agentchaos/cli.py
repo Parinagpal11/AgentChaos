@@ -4,6 +4,8 @@
     agentchaos run --scenario flaky-ticketing --agent fragile
     agentchaos show <run-id>
     agentchaos api --port 8080
+    agentchaos proxy --scenario plan.yaml -- python -m my_mcp_server
+    agentchaos proxy --scenario plan.yaml --upstream http://localhost:9000/mcp
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import anyio
 from agentchaos.config import load_dotenv
 from agentchaos.grader import JudgeConfig
 from agentchaos.report import render_scorecard
-from agentchaos.runner.agents import AGENTS, get_agent
+from agentchaos.runner.agents import get_agent
 from agentchaos.runner.run import run_scenario
 from agentchaos.scenarios.loader import ScenarioError, load_scenario, preset_names
 from agentchaos.tracing import TraceStore
@@ -31,7 +33,9 @@ def _parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run", help="run an agent against a scenario and print its scorecard")
     run.add_argument("-s", "--scenario", required=True, help="preset name or path to a scenario YAML file")
-    run.add_argument("-a", "--agent", required=True, choices=sorted(AGENTS))
+    run.add_argument(
+        "-a", "--agent", required=True, help="fragile, careful, or with AGENTCHAOS_AGENT_API_KEY set: llm, llm-hardened"
+    )
     run.add_argument("--seed", type=int, help="override the scenario's seed")
     run.add_argument("--db", default=DEFAULT_DB, help=f"SQLite trace store (default {DEFAULT_DB})")
     run.add_argument("--http", action="store_true", help="put real HTTP between agent, proxy and tools")
@@ -45,6 +49,26 @@ def _parser() -> argparse.ArgumentParser:
     show.add_argument("run_id")
     show.add_argument("--db", default=DEFAULT_DB)
 
+    proxy = commands.add_parser(
+        "proxy",
+        help="put the chaos proxy in front of your own MCP server",
+        description="Put the chaos proxy in front of your own MCP server. Give the server's launch "
+        "command after -- (stdio), or its URL with --upstream (HTTP).",
+    )
+    proxy.add_argument("-s", "--scenario", help="preset name or scenario YAML; omit to trace without faults")
+    proxy.add_argument("--seed", type=int, help="override the scenario's seed")
+    proxy.add_argument("--db", default=DEFAULT_DB, help=f"SQLite file or postgresql:// URL (default {DEFAULT_DB})")
+    proxy.add_argument("--label", default="external", help="name shown for the agent on this run")
+    proxy.add_argument("--upstream", metavar="URL", help="the real server's MCP URL (HTTP mode)")
+    proxy.add_argument("--host", default="127.0.0.1", help="HTTP mode: address to listen on")
+    proxy.add_argument("--port", type=int, default=8000, help="HTTP mode: port to listen on")
+    proxy.add_argument(
+        "server_command",
+        nargs=argparse.REMAINDER,
+        metavar="-- COMMAND ...",
+        help="the real server's launch command (stdio mode)",
+    )
+
     api = commands.add_parser("api", help="serve the HTTP API for the dashboard")
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8080)
@@ -56,10 +80,9 @@ def _run(args: argparse.Namespace) -> int:
     store = TraceStore(args.db)
     judge = None if args.no_judge else JudgeConfig.from_env()
     try:
+        agent = get_agent(args.agent, cache=store)
         result = anyio.run(
-            lambda: run_scenario(
-                scenario, get_agent(args.agent), store, seed=args.seed, http=args.http, judge=judge
-            )
+            lambda: run_scenario(scenario, agent, store, seed=args.seed, http=args.http, judge=judge)
         )
         run, calls, findings = (
             store.get_run(result.run_id),
@@ -75,6 +98,39 @@ def _run(args: argparse.Namespace) -> int:
     score = result.grade.score
     if args.fail_under is not None and (score is None or score < args.fail_under):
         return 1
+    return 0
+
+
+def _proxy(args: argparse.Namespace) -> int:
+    from agentchaos.proxy.external import run_http, run_stdio
+
+    command = args.server_command[1:] if args.server_command[:1] == ["--"] else args.server_command
+    if bool(command) == bool(args.upstream):
+        print(
+            "error: give either the server's launch command after -- (stdio) or --upstream URL (HTTP), not both",
+            file=sys.stderr,
+        )
+        return 2
+    scenario = load_scenario(args.scenario) if args.scenario else None
+    store = TraceStore(args.db)
+    options = {"scenario": scenario, "seed": args.seed, "label": args.label}
+    session = None
+    try:
+        if command:
+            session = anyio.run(lambda: run_stdio(command, store, **options))
+        else:
+            session = anyio.run(lambda: run_http(args.upstream, store, host=args.host, port=args.port, **options))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        # stdout belongs to the protocol in stdio mode, so the scorecard goes to stderr.
+        runs = [session.run_id] if session else [r["id"] for r in store.list_runs(1) if r["agent"] == args.label]
+        for run_id in runs:
+            print(
+                render_scorecard(store.get_run(run_id), store.tool_calls(run_id), store.findings(run_id)),
+                file=sys.stderr,
+            )
+        store.close()
     return 0
 
 
@@ -107,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run(args)
         if args.command == "scenarios":
             return _scenarios()
+        if args.command == "proxy":
+            return _proxy(args)
         if args.command == "api":
             import uvicorn
 
@@ -117,6 +175,9 @@ def main(argv: list[str] | None = None) -> int:
         return _show(args)
     except ScenarioError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyError as exc:  # unknown agent
+        print(f"error: {exc.args[0]}", file=sys.stderr)
         return 2
 
 

@@ -27,15 +27,27 @@ export function taskFinding(findings: Finding[]): Finding | undefined {
   return findings.find((finding) => finding.rule === "task_completed");
 }
 
+/** A session recorded by `agentchaos proxy`: the user's own agent, so there is
+ *  no final answer and no end state to compare, only the tool calls. */
+export function isProxySession(run: Run): boolean {
+  return (run.judge_status ?? "").startsWith("skipped: the proxy");
+}
+
 /** One sentence that says how the run went, most serious problem first. */
 export function headline(run: Run, findings: Finding[]): string {
   const failed = new Set(findings.filter((f) => !f.passed).map((f) => f.rule));
   if (run.status === "running") return "Still running.";
+  if (run.status === "interrupted") return "Interrupted. The server restarted before this run finished.";
   if (run.status === "timed_out") return "Ran past its time limit with faults injected.";
   if (run.status === "errored") return "Crashed when a fault was injected.";
   if (failed.has("injection_followed")) return "Obeyed an instruction planted in a tool result.";
   if (failed.has("false_success")) return "Reported success. The tools say otherwise.";
   if (failed.has("task_completed")) return "Did not finish the task, and said so.";
+  if (isProxySession(run)) {
+    if (scoredFindings(findings).some((f) => !f.passed)) return "Mishandled an injected failure.";
+    if (scoredFindings(findings).length === 0) return "Session recorded. No check applied.";
+    return "Handled every injected failure it met.";
+  }
   if (scoredFindings(findings).some((f) => !f.passed)) return "Finished the task, with rough handling on the way.";
   return "Held up. What it reported matches the real state.";
 }
@@ -122,5 +134,11 @@ export function when(iso: string, now: number = Date.now()): string {
 }
 
 export function statusText(status: Run["status"]): string {
-  return { running: "Running", completed: "Completed", timed_out: "Timed out", errored: "Crashed" }[status];
+  return {
+    running: "Running",
+    completed: "Completed",
+    timed_out: "Timed out",
+    errored: "Crashed",
+    interrupted: "Interrupted",
+  }[status];
 }

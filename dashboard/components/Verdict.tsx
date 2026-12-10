@@ -1,8 +1,9 @@
 import type { Finding, Run } from "@/lib/api";
-import { headline, taskFinding } from "@/lib/present";
+import { headline, isProxySession, taskFinding } from "@/lib/present";
 
 export function Verdict({ run, findings, task }: { run: Run; findings: Finding[]; task: string | null }) {
   const reality = taskFinding(findings);
+  const proxy = isProxySession(run);
   const critical = findings.some((f) => f.severity === "critical" && !f.passed);
   const capped = critical && run.score === 50;
   const tone = run.score === null ? "none" : run.score >= 80 ? "good" : run.score >= 50 ? "mixed" : "bad";
@@ -20,11 +21,22 @@ export function Verdict({ run, findings, task }: { run: Run; findings: Finding[]
       <div className="claim">
         <div className="claim-side">
           <h2>The agent said</h2>
-          <p className="claim-quote">{run.final_answer ?? "Nothing. The run ended before it answered."}</p>
+          <p className="claim-quote">
+            {run.final_answer ??
+              (proxy
+                ? "Not recorded. In proxy mode AgentChaos sees the tool calls, not the agent\u2019s reply."
+                : "Nothing. The run ended before it answered.")}
+          </p>
         </div>
         <div className={`claim-side ${reality && !reality.passed ? "claim-contradicts" : ""}`}>
           <h2>The tools show</h2>
-          <p>{reality ? reality.detail : "This scenario has no end state to compare against."}</p>
+          <p>
+            {reality
+              ? reality.detail
+              : proxy
+                ? "Not compared. These are your own tools, so there is no expected end state to check against."
+                : "This scenario has no end state to compare against."}
+          </p>
         </div>
       </div>
     </section>

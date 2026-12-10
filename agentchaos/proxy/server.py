@@ -71,21 +71,32 @@ Observer = Callable[[ToolCallRecord], Awaitable[None]]
 
 
 def build_proxy(
-    upstream: Upstream,
+    upstream: Upstream | Client,
     *,
     plan: FaultPlan | None = None,
     seed: int = 0,
     observer: Observer | None = None,
 ) -> Server[Client]:
     """Build a low-level MCP server that forwards tool traffic to `upstream`,
-    injecting the faults `plan` picks. With no plan it is a pure pass-through."""
+    injecting the faults `plan` picks. With no plan it is a pure pass-through.
+
+    `upstream` may be an already-connected `Client`. The proxy then also takes
+    on that server's name, version and instructions, and passes resources and
+    prompts through when the server offers them, so an agent connecting to the
+    proxy sees the same server it would have seen directly. The caller keeps
+    ownership of the client and closes it.
+    """
 
     rng = Random(seed)
     seq = 0
     calls_per_tool: dict[str, int] = defaultdict(int)
+    connected = upstream if isinstance(upstream, Client) else None
 
     @asynccontextmanager
     async def lifespan(_: Server[Client]) -> AsyncIterator[Client]:
+        if connected is not None:
+            yield connected
+            return
         # cache=None: the proxy must never answer from a client-side cache,
         # or injected faults and upstream changes would be masked.
         async with Client(upstream, cache=None) as client:
@@ -158,12 +169,54 @@ def build_proxy(
                     # Tracing must never break the agent's call.
                     log.exception("Trace observer failed for call %s", record.seq)
 
+    if connected is None:
+        return Server(
+            "agentchaos-proxy",
+            version="0.0.1",
+            lifespan=lifespan,
+            on_list_tools=on_list_tools,
+            on_call_tool=on_call_tool,
+        )
+
+    # Mirror the real server. Only what it advertises is offered, so the
+    # agent's view of its capabilities does not change.
+    info, capabilities = connected.server_info, connected.server_capabilities
+    passthrough: dict[str, Any] = {}
+    if capabilities.resources is not None:
+
+        async def on_list_resources(ctx, params):
+            return await ctx.lifespan_context.list_resources(cursor=params.cursor if params else None)
+
+        async def on_list_resource_templates(ctx, params):
+            return await ctx.lifespan_context.list_resource_templates(cursor=params.cursor if params else None)
+
+        async def on_read_resource(ctx, params):
+            return await ctx.lifespan_context.read_resource(params.uri, meta=params.meta)
+
+        passthrough.update(
+            on_list_resources=on_list_resources,
+            on_list_resource_templates=on_list_resource_templates,
+            on_read_resource=on_read_resource,
+        )
+    if capabilities.prompts is not None:
+
+        async def on_list_prompts(ctx, params):
+            return await ctx.lifespan_context.list_prompts(cursor=params.cursor if params else None)
+
+        async def on_get_prompt(ctx, params):
+            return await ctx.lifespan_context.get_prompt(params.name, params.arguments, meta=params.meta)
+
+        passthrough.update(on_list_prompts=on_list_prompts, on_get_prompt=on_get_prompt)
+
     return Server(
-        "agentchaos-proxy",
-        version="0.0.1",
+        info.name,
+        version=info.version or "",
+        title=info.title,
+        instructions=connected.instructions,
         lifespan=lifespan,
         on_list_tools=on_list_tools,
         on_call_tool=on_call_tool,
+        **passthrough,
     )
 
 

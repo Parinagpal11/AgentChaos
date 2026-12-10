@@ -80,3 +80,26 @@ Also added: Postgres backend for the trace store, `.env` loading
   environment interface.
 - Which open-source agents speak MCP protocol revision 2.x.
 - Score weights are still the starting values.
+
+## Hardening pass before deployment (2026-12-09)
+
+- **Interrupted runs.** At startup the API marks runs still `running` after
+  10 minutes as `interrupted`, so a host restart cannot leave a run stuck.
+- **Judge time budget.** 12 s per request, three attempts, and a 40 s ceiling
+  on the whole exchange, so a slow provider cannot hold `POST /runs` past a
+  host's request timeout.
+- **No prepared statements on Postgres.** psycopg prepares a statement after
+  five uses by default, which can fail behind a transaction-mode pooler such
+  as Neon's pooled endpoint.
+- **Pinned container build.** `constraints.txt` fixes every dependency
+  version for Python 3.12. The full suite passes on Python 3.12 with exactly
+  those versions, run against the installed package.
+- **Response headers** on the API and the dashboard: no sniffing, no framing.
+- **Concurrent runs** through the API are tested and stay isolated.
+- **Dashboard onboarding.** Three steps on the home page, a description of
+  each demo agent, a "How to read this page" guide on every run, and a footer
+  with the repo link and a note on what is scripted and what an LLM rates.
+- **CI.** GitHub Actions runs the tests on Python 3.10 and 3.13, on the pinned
+  set, and lints and builds the dashboard.
+
+Suite is now 146 tests.

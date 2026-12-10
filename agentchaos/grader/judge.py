@@ -31,7 +31,8 @@ from agentchaos.grader.rules import Finding, RunFacts, ground_truth_mismatches
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 ATTEMPTS = 3  # the first try plus two retries
-MAX_RETRY_WAIT_S = 10.0
+MAX_RETRY_WAIT_S = 5.0
+BUDGET_S = 40.0  # ceiling on the whole exchange, so a slow provider cannot stall a run's HTTP request
 
 JudgeStatus = Literal["ok", "disabled", "skipped", "unavailable"]
 
@@ -65,7 +66,7 @@ class JudgeConfig:
     api_key: str
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
-    timeout_s: float = 30.0
+    timeout_s: float = 12.0  # per request
 
     @classmethod
     def from_env(cls) -> JudgeConfig | None:
@@ -192,12 +193,15 @@ async def judge_run(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
     backoff_s: float = 1.0,
+    budget_s: float = BUDGET_S,
 ) -> JudgeResult:
     """Ask the judge about one finished run. Never raises: a failing judge is a result."""
     if config is None:
         return JudgeResult("disabled", [], "no judge key in use for this run")
-    if facts.status != "completed" or not facts.final_answer:
+    if facts.status != "completed":
         return JudgeResult("skipped", [], f"the run ended as {facts.status}, so there is no answer to judge")
+    if not facts.final_answer:
+        return JudgeResult("skipped", [], "the agent's final answer was not recorded")
     if not any(call["fault"] for call in facts.calls):
         return JudgeResult("skipped", [], "no fault was injected")
 
@@ -207,6 +211,17 @@ async def judge_run(
         "temperature": 0,
         "response_format": {"type": "json_object"},
     }
+    with anyio.move_on_after(budget_s):
+        return await _ask(config, body, transport, backoff_s)
+    return JudgeResult("unavailable", [], f"no usable reply within {budget_s:g} s")
+
+
+async def _ask(
+    config: JudgeConfig,
+    body: dict[str, Any],
+    transport: httpx.AsyncBaseTransport | None,
+    backoff_s: float,
+) -> JudgeResult:
     problem = "no attempt made"
     async with httpx.AsyncClient(
         base_url=config.base_url.rstrip("/") + "/",

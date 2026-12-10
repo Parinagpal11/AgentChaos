@@ -9,3 +9,5 @@ node_modules/
 .next/
 .DS_Store
 *.pdf
+build/
+dist/

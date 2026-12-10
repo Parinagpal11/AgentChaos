@@ -57,8 +57,21 @@ def test_other_bad_files_are_rejected():
         parse_scenario("name: [unclosed")
     with pytest.raises(ScenarioError, match="mapping"):
         parse_scenario("- just\n- a list\n")
-    with pytest.raises(ScenarioError, match="task"):
-        parse_scenario("name: t\n")
+    with pytest.raises(ScenarioError, match="name"):
+        parse_scenario("task: do something\n")
+
+
+def test_a_scenario_without_a_task_is_a_fault_plan_for_proxy_mode_only():
+    import anyio
+
+    from agentchaos.runner.agents import get_agent
+    from agentchaos.runner.run import run_scenario
+    from agentchaos.tracing import TraceStore
+
+    plan = parse_scenario("name: plan-only\nrules:\n  - match: {tool: '*'}\n    fault: {type: latency, ms: 1}\n")
+    assert plan.task is None and plan.build_plan().fault_for("anything", 1).name == "latency"
+    with pytest.raises(ScenarioError, match="agentchaos proxy"):
+        anyio.run(lambda: run_scenario(plan, get_agent("careful"), TraceStore()))
 
 
 def test_each_plan_gets_fresh_fault_state():

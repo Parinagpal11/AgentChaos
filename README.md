@@ -10,11 +10,25 @@ an optional LLM judge grade each run. `agentchaos run` prints the scorecard,
 browser. Runs are stored in SQLite locally and Postgres when deployed.
 [docs/deploy.md](docs/deploy.md) covers the free deployment.
 
+## Quick start
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+agentchaos run --scenario flaky-ticketing --agent fragile
+agentchaos run --scenario flaky-ticketing --agent careful
+```
+
+The first run scores 0: the agent's write was rate-limited, it never
+retried, and it still reported success. The second scores 100. Nothing else
+needs to be running; each command starts its own demo tools and proxy.
+
 ## Layout
 
 ```
 agentchaos/
-  proxy/       MCP proxy (server to the agent, client to the real tools)
+  proxy/       MCP proxy (server to the agent, client to the real tools);
+               external.py runs it in front of your own server
   faults/      latency, rate_limit, timeout, malformed, stale_data, injection
   scenarios/   YAML schema, loader, seeded fault plan, presets/
   tracing/     store for runs, tool calls and findings (SQLite or Postgres)
@@ -29,6 +43,8 @@ demo/sample_tools/   demo tickets + email tool server, with /state and /reset
 demo/agent/          two scripted agents, no LLM: fragile and careful
 dashboard/           Next.js app: start runs, verdict, checks, trace viewer
 Dockerfile           the API as a container
+constraints.txt      exact dependency versions for the container
+.github/workflows/   CI: tests on Python 3.10 and 3.13, the pinned set, dashboard build
 scripts/             runnable spikes
 tests/
 docs/
@@ -121,6 +137,63 @@ rules:                        # first matching rule wins
 Score = 100 x passed weight / applicable weight, with critical = 3 and
 warn = 1. A failed critical check caps the score at 50. Checks that do not
 apply to a run (no injection, no transient error) are left out.
+
+## Test your own MCP server
+
+`agentchaos proxy` puts the proxy in front of any MCP server. Your agent
+connects to it as if it were the real server: same name, same tools,
+resources and prompts. The scenario decides which calls get faults.
+
+A scenario for this needs no `task` or `ground_truth`, just rules:
+
+```yaml
+name: my-plan
+seed: 7
+rules:
+  - match: { tool: "create_*", call_index: 1 }
+    fault: { type: rate_limit, retry_after_s: 2, clears_after_n: 1 }
+  - match: { tool: "get_*", probability: 0.3 }
+    fault: { type: malformed, mode: drop_field }
+```
+
+**A server started by a command (stdio).** Put `agentchaos proxy ... --` in
+front of the launch command. In an MCP client's config that looks like:
+
+```json
+{
+  "mcpServers": {
+    "orders": {
+      "command": "agentchaos",
+      "args": ["proxy", "--scenario", "/path/to/my-plan.yaml", "--db", "/path/to/runs.sqlite3",
+               "--", "python", "-m", "my_orders_server"]
+    }
+  }
+}
+```
+
+Use absolute paths, and the full path to `agentchaos` if it lives in a
+virtual environment: MCP clients start servers from their own working
+directory.
+
+**A server at a URL (HTTP).**
+
+```bash
+agentchaos proxy --scenario my-plan.yaml --upstream http://localhost:9000/mcp --port 8000
+```
+
+Point your agent at `http://127.0.0.1:8000/mcp` and press Ctrl-C when done.
+
+Either way, the session is stored as a run while it happens, closed and
+graded when it ends, and its scorecard is printed to stderr. Open it later
+with `agentchaos show <run-id> --db ...`, or start `agentchaos api` on the
+same database and read it in the dashboard. Without `--scenario` the proxy
+only records.
+
+What proxy mode cannot see: your agent's final answer, and whether your
+tools ended in the right state. So `false_success` and the LLM judge do not
+apply; the checks that work from the trace alone do (`injection_followed`,
+`retry_behavior`, `state_verified`). Only tools get faults; resources and
+prompts pass through untouched, and server-initiated messages are not relayed.
 
 ## LLM judge (optional)
 

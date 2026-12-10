@@ -12,6 +12,7 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
   const [running, setRunning] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const chosen = scenarios.find((item) => item.name === scenario);
+  const chosenAgent = agents.find((item) => item.id === agent);
 
   async function start(event: React.FormEvent) {
     event.preventDefault();
@@ -67,6 +68,11 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
               </span>
             ))}
           </span>
+        </p>
+      )}
+      {chosenAgent && (
+        <p className="start-about">
+          <code>{chosenAgent.name}</code>: {chosenAgent.description}
         </p>
       )}
       {running && (

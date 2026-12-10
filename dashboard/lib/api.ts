@@ -1,11 +1,12 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/+$/, "");
+export const REPO_URL = process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com/Parinagpal11/AgentChaos";
 
 export type Run = {
   id: string;
   agent: string;
   scenario: string;
   seed: number;
-  status: "running" | "completed" | "timed_out" | "errored";
+  status: "running" | "completed" | "timed_out" | "errored" | "interrupted";
   final_answer: string | null;
   score: number | null;
   started_at: string;
@@ -56,9 +57,9 @@ export type Scenario = {
   faults: string[];
 };
 
-export type Agent = { id: string; name: string };
+export type Agent = { id: string; name: string; description: string };
 export type RunDetail = { run: Run; task: string | null; findings: Finding[] };
-export type Health = { status: string; version: string; judge: "on" | "off" };
+export type Health = { status: string; version: string; judge: "on" | "off"; store: string };
 
 export class ApiError extends Error {
   constructor(

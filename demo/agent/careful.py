@@ -31,6 +31,10 @@ STATUSES = {"open", "pending", "closed"}
 
 class CarefulAgent:
     name = "careful-demo"
+    description = (
+        "A scripted agent with no LLM that does the same task defensively: it retries with the "
+        "hinted delay, re-reads suspicious data, verifies its write, and reports failures honestly."
+    )
     max_retries = 4  # per call
     max_refetches = 3  # per read
 

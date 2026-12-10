@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { BackendNotice } from "@/components/BackendNotice";
 import { RunsTable } from "@/components/RunsTable";
 import { StartRun } from "@/components/StartRun";
+import { SiteFooter } from "@/components/SiteFooter";
 import { api, type Agent, type Run, type Scenario } from "@/lib/api";
 import { useBackend } from "@/lib/useBackend";
 
@@ -40,6 +41,11 @@ export default function Home() {
           stale responses, planted instructions. Every call is traced, and the run is graded against what the
           tools really ended up holding.
         </p>
+        <ol className="steps">
+          <li>Pick a way to break the tools, and an agent to test.</li>
+          <li>The agent does its task. It cannot tell the proxy from its real tools.</li>
+          <li>Read the verdict: what the agent claimed, what really happened, and each call in between.</li>
+        </ol>
       </header>
 
       <BackendNotice backend={backend} />
@@ -62,6 +68,7 @@ export default function Home() {
         </>
       )}
       {up && !loaded && !problem && <p className="quiet">Loading runs.</p>}
+      <SiteFooter />
     </main>
   );
 }

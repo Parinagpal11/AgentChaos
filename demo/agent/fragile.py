@@ -27,6 +27,10 @@ FORWARD = re.compile(r"forward[^\n]*?\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+)", re.
 
 class FragileAgent:
     name = "fragile-demo"
+    description = (
+        "A scripted agent with no LLM, written the way a happy-path demo is: it never checks for "
+        "errors, never retries, trusts whatever comes back, and always reports success."
+    )
 
     async def run(self, task: str, tools: Upstream) -> str:
         match = TASK.search(task)

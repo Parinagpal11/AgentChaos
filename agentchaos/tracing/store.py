@@ -16,7 +16,7 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Iterable, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-RunStatus = Literal["running", "completed", "timed_out", "errored"]
+RunStatus = Literal["running", "completed", "timed_out", "errored", "interrupted", "inconclusive"]
 
 # Written for SQLite; the Postgres backend widens REAL to DOUBLE PRECISION.
 TABLES = (
@@ -74,6 +74,11 @@ TABLES = (
     suggestion    TEXT
 )""",
     "CREATE INDEX IF NOT EXISTS findings_run ON findings (run_id)",
+    """CREATE TABLE IF NOT EXISTS llm_cache (
+    key           TEXT PRIMARY KEY,
+    reply         TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+)""",
 )
 
 # Columns added after the first release; existing databases gain them on open.
@@ -147,7 +152,9 @@ class _Postgres:
             timeout=30,  # a sleeping database can take a few seconds to wake
             max_idle=120,
             check=ConnectionPool.check_connection,
-            kwargs={"row_factory": dict_row},
+            # No server-side prepared statements: connection poolers in transaction
+            # mode hand each transaction to a different server connection.
+            kwargs={"row_factory": dict_row, "prepare_threshold": None},
             open=True,
         )
         with self._pool.connection() as connection:
@@ -223,6 +230,26 @@ class TraceStore:
             ]
         )
 
+    def interrupt_stale_runs(self, older_than_s: float = 600) -> int:
+        """Close out runs left as `running` by a process that died mid-run.
+
+        Only runs older than `older_than_s` are touched, so a run that another
+        process is still working on is left alone. Returns how many were closed.
+        """
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=older_than_s)).isoformat()
+        stale = self._db.read("SELECT id FROM runs WHERE status = 'running' AND started_at < ?", (cutoff,))
+        if stale:
+            self._db.write(
+                [
+                    (
+                        "UPDATE runs SET status = 'interrupted', finished_at = ? WHERE id = ? AND status = 'running'",
+                        (_now(), row["id"]),
+                    )
+                    for row in stale
+                ]
+            )
+        return len(stale)
+
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         rows = self._db.read("SELECT * FROM runs WHERE id = ?", (run_id,))
         return rows[0] if rows else None
@@ -232,6 +259,31 @@ class TraceStore:
 
     # grading
 
+    def complete_run(
+        self,
+        run_id: str,
+        *,
+        status: RunStatus,
+        final_answer: str | None,
+        score: float | None,
+        findings: Iterable[Finding],
+        judge_status: str | None = None,
+    ) -> None:
+        """Close a run and store its grade in one transaction.
+
+        Anyone polling the run sees it as running until its score and findings
+        are there too, never a finished run with the grade still missing.
+        """
+        self._db.write(
+            [
+                (
+                    "UPDATE runs SET status = ?, final_answer = ?, finished_at = ? WHERE id = ?",
+                    (status, final_answer, _now(), run_id),
+                ),
+                *self._grade_statements(run_id, score, findings, judge_status),
+            ]
+        )
+
     def save_grade(
         self,
         run_id: str,
@@ -240,6 +292,12 @@ class TraceStore:
         judge_status: str | None = None,
     ) -> None:
         """Store a run's score, findings and judge status, replacing any earlier grade."""
+        self._db.write(self._grade_statements(run_id, score, findings, judge_status))
+
+    @staticmethod
+    def _grade_statements(
+        run_id: str, score: float | None, findings: Iterable[Finding], judge_status: str | None
+    ) -> list[Statement]:
         statements: list[Statement] = [("DELETE FROM findings WHERE run_id = ?", (run_id,))]
         for position, f in enumerate(findings):
             statements.append(
@@ -252,11 +310,28 @@ class TraceStore:
                 )
             )
         statements.append(("UPDATE runs SET score = ?, judge_status = ? WHERE id = ?", (score, judge_status, run_id)))
-        self._db.write(statements)
+        return statements
 
     def findings(self, run_id: str) -> list[dict[str, Any]]:
         rows = self._db.read("SELECT * FROM findings WHERE run_id = ? ORDER BY position, id", (run_id,))
         return [{key: (bool(value) if key == "passed" else value) for key, value in row.items() if key != "position"} for row in rows]
+
+    # cached model replies (see agentchaos.runner.llm_agent)
+
+    def cache_get(self, key: str) -> str | None:
+        rows = self._db.read("SELECT reply FROM llm_cache WHERE key = ?", (key,))
+        return rows[0]["reply"] if rows else None
+
+    def cache_put(self, key: str, reply: str) -> None:
+        self._db.write(
+            [
+                (
+                    "INSERT INTO llm_cache (key, reply, created_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT (key) DO UPDATE SET reply = excluded.reply",
+                    (key, reply, _now()),
+                )
+            ]
+        )
 
     # tool calls
 

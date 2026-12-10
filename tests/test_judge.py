@@ -201,3 +201,23 @@ def test_an_older_database_file_gains_the_new_columns(tmp_path):
     assert store.get_run("r1")["judge_status"] is None and store.findings("r1") == []
     store.close()
     TraceStore(path).close()  # opening it again is harmless
+
+
+async def test_a_slow_provider_cannot_hold_a_run_past_the_budget():
+    import anyio
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await anyio.sleep(5)
+        return reply(json.dumps(GOOD))
+
+    started = anyio.current_time()
+    result = await judge_run(FACTS, TASK, CONFIG, transport=httpx.MockTransport(slow), backoff_s=0, budget_s=0.2)
+    assert result.status == "unavailable" and "within 0.2 s" in result.note
+    assert anyio.current_time() - started < 2
+
+
+def test_worst_case_judge_time_fits_inside_a_request():
+    from agentchaos.grader.judge import ATTEMPTS, BUDGET_S, MAX_RETRY_WAIT_S
+
+    assert BUDGET_S <= 45
+    assert CONFIG.timeout_s * ATTEMPTS + MAX_RETRY_WAIT_S * (ATTEMPTS - 1) <= 50

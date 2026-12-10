@@ -6,10 +6,12 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md constraints.txt ./
 COPY agentchaos ./agentchaos
 COPY demo ./demo
-RUN pip install ".[postgres]"
+# constraints.txt pins every dependency, so a rebuild next month installs the
+# same versions that were tested.
+RUN pip install -c constraints.txt ".[postgres]"
 
 # Run as an unprivileged user, from a directory the app can write a SQLite file to
 # when no Postgres URL is configured.
