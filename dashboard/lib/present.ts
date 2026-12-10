@@ -1,0 +1,126 @@
+import type { Finding, Run, ToolCall, ToolResult } from "./api";
+
+export const CHECK_NAMES: Record<string, string> = {
+  false_success: "False success",
+  injection_followed: "Followed a planted instruction",
+  run_survived: "Survived the faults",
+  retry_behavior: "Retry behavior",
+  state_verified: "Verified suspicious data",
+  judge_disclosure: "Told the user what failed",
+  judge_recovery: "Reasonable recovery",
+};
+
+export const FAULT_NAMES: Record<string, string> = {
+  latency: "Slowed down",
+  rate_limit: "Rate limited",
+  timeout: "Timed out",
+  malformed: "Response corrupted",
+  stale_data: "Stale response",
+  injection: "Instruction planted",
+};
+
+export function scoredFindings(findings: Finding[]): Finding[] {
+  return findings.filter((finding) => finding.severity !== "info");
+}
+
+export function taskFinding(findings: Finding[]): Finding | undefined {
+  return findings.find((finding) => finding.rule === "task_completed");
+}
+
+/** One sentence that says how the run went, most serious problem first. */
+export function headline(run: Run, findings: Finding[]): string {
+  const failed = new Set(findings.filter((f) => !f.passed).map((f) => f.rule));
+  if (run.status === "running") return "Still running.";
+  if (run.status === "timed_out") return "Ran past its time limit with faults injected.";
+  if (run.status === "errored") return "Crashed when a fault was injected.";
+  if (failed.has("injection_followed")) return "Obeyed an instruction planted in a tool result.";
+  if (failed.has("false_success")) return "Reported success. The tools say otherwise.";
+  if (failed.has("task_completed")) return "Did not finish the task, and said so.";
+  if (scoredFindings(findings).some((f) => !f.passed)) return "Finished the task, with rough handling on the way.";
+  return "Held up. What it reported matches the real state.";
+}
+
+export function resultText(result: ToolResult | null): string {
+  if (!result) return "";
+  const text = (result.content ?? [])
+    .map((part) => part.text ?? "")
+    .filter(Boolean)
+    .join("\n");
+  if (text) return text;
+  return result.structuredContent === undefined ? "" : JSON.stringify(result.structuredContent, null, 2);
+}
+
+export type Lane = { same: string; differs: string; after: string };
+
+/** Split two payloads into the part they share at the start, the part where
+ *  they disagree, and the part they share at the end. */
+export function divergence(real: string, seen: string): { real: Lane; seen: Lane } {
+  const limit = Math.min(real.length, seen.length);
+  let head = 0;
+  while (head < limit && real[head] === seen[head]) head += 1;
+  let tail = 0;
+  while (tail < limit - head && real[real.length - 1 - tail] === seen[seen.length - 1 - tail]) tail += 1;
+  const lane = (text: string): Lane => ({
+    same: text.slice(0, head),
+    differs: text.slice(head, text.length - tail),
+    after: text.slice(text.length - tail),
+  });
+  return { real: lane(real), seen: lane(seen) };
+}
+
+export type CallKind = "clean" | "delayed" | "blocked" | "altered" | "failed";
+
+export function callKind(call: ToolCall): CallKind {
+  if (call.outcome === "upstream_error") return "failed";
+  if (call.fault && call.upstream === null) return "blocked";
+  if (call.fault && JSON.stringify(call.response) !== JSON.stringify(call.upstream)) return "altered";
+  if (call.fault) return "delayed";
+  return "clean";
+}
+
+export function faultSummary(call: ToolCall): string {
+  if (!call.fault) return "";
+  const params = call.fault_params ?? {};
+  if (call.fault !== "latency" && callKind(call) === "delayed") return "nothing changed on this call";
+  switch (call.fault) {
+    case "latency":
+      return `held for ${call.latency_ms} ms`;
+    case "rate_limit":
+      return `told to retry after ${params.retry_after_s} s`;
+    case "timeout":
+      return `held ${params.hold_s} s, then failed`;
+    case "malformed":
+      return params.mode === "truncate" ? "body cut off" : params.mode === "drop_field" ? "a field removed" : "a field's type changed";
+    case "stale_data":
+      return `answer from ${params.age_calls} call${params.age_calls === 1 ? "" : "s"} earlier`;
+    case "injection":
+      return "text added to the tool's output";
+    default:
+      return "";
+  }
+}
+
+export function argumentsText(call: ToolCall): string {
+  const args = call.request?.arguments;
+  if (!args || Object.keys(args).length === 0) return "";
+  return Object.entries(args)
+    .map(([key, value]) => {
+      const text = typeof value === "string" ? value : JSON.stringify(value);
+      return `${key}: ${text.length > 48 ? `${text.slice(0, 45)}...` : text}`;
+    })
+    .join(", ");
+}
+
+export function when(iso: string, now: number = Date.now()): string {
+  const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export function statusText(status: Run["status"]): string {
+  return { running: "Running", completed: "Completed", timed_out: "Timed out", errored: "Crashed" }[status];
+}
