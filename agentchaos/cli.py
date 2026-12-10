@@ -18,8 +18,9 @@ import anyio
 
 from agentchaos.config import load_dotenv
 from agentchaos.grader import JudgeConfig
-from agentchaos.report import render_scorecard
+from agentchaos.report import render_experiment, render_scorecard
 from agentchaos.runner.agents import get_agent
+from agentchaos.runner.experiment import MAX_TRIALS, experiment_detail, run_experiment
 from agentchaos.runner.run import run_scenario
 from agentchaos.scenarios.loader import ScenarioError, load_scenario, preset_names
 from agentchaos.tracing import TraceStore
@@ -34,14 +35,27 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run an agent against a scenario and print its scorecard")
     run.add_argument("-s", "--scenario", required=True, help="preset name or path to a scenario YAML file")
     run.add_argument(
-        "-a", "--agent", required=True, help="fragile, careful, or with AGENTCHAOS_AGENT_API_KEY set: llm, llm-hardened"
+        "-a", "--agent", required=True, help="fragile, retrying, careful, or with AGENTCHAOS_AGENT_API_KEY set: llm, llm-hardened"
     )
     run.add_argument("--seed", type=int, help="override the scenario's seed")
     run.add_argument("--db", default=DEFAULT_DB, help=f"SQLite trace store (default {DEFAULT_DB})")
     run.add_argument("--http", action="store_true", help="put real HTTP between agent, proxy and tools")
     run.add_argument("--json", action="store_true", help="print the result as JSON instead of a scorecard")
     run.add_argument("--no-judge", action="store_true", help="score from the rules alone, even if a judge key is set")
-    run.add_argument("--fail-under", type=float, metavar="SCORE", help="exit with status 1 if the score is below SCORE")
+    run.add_argument(
+        "--fail-under", type=float, metavar="SCORE",
+        help="exit with status 1 if the score (with --trials: the mean score) is below SCORE",
+    )
+    run.add_argument(
+        "--trials", type=int, metavar="N",
+        help=f"run a no-fault baseline, then the scenario N times (1 to {MAX_TRIALS}), and report the pass rate",
+    )
+    run.add_argument("--no-baseline", action="store_true", help="with --trials: skip the no-fault baseline run")
+    run.add_argument(
+        "--min-pass-rate", type=float, metavar="RATE",
+        help="with --trials: exit with status 1 if the share of passing trials (0 to 1) is below RATE, "
+        "or if the experiment is inconclusive",
+    )
 
     commands.add_parser("scenarios", help="list the bundled scenarios")
 
@@ -75,7 +89,45 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _experiment(args: argparse.Namespace) -> int:
+    if not 1 <= args.trials <= MAX_TRIALS:
+        print(f"error: --trials must be between 1 and {MAX_TRIALS}", file=sys.stderr)
+        return 2
+    scenario = load_scenario(args.scenario)
+    store = TraceStore(args.db)
+    judge = None if args.no_judge else JudgeConfig.from_env()
+    try:
+        get_agent(args.agent)  # fail on an unknown agent before anything is stored
+
+        def make_agent(trial: int, temperature: float):
+            return get_agent(args.agent, cache=store, trial=trial, temperature=temperature)
+
+        experiment_id = anyio.run(
+            lambda: run_experiment(
+                scenario, make_agent, store, trials=args.trials, baseline=not args.no_baseline,
+                seed=args.seed, http=args.http, judge=judge,
+            )
+        )
+        detail = experiment_detail(store, experiment_id)
+    finally:
+        store.close()
+    print(json.dumps(detail, indent=2) if args.json else render_experiment(detail))
+    summary = detail["summary"]
+    if args.fail_under is not None and (summary["score_mean"] is None or summary["score_mean"] < args.fail_under):
+        return 1
+    if args.min_pass_rate is not None and (
+        summary["verdict"] == "inconclusive" or summary["pass_rate"] is None or summary["pass_rate"] < args.min_pass_rate
+    ):
+        return 1
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
+    if args.trials is not None:
+        return _experiment(args)
+    if args.no_baseline or args.min_pass_rate is not None:
+        print("error: --no-baseline and --min-pass-rate only apply with --trials", file=sys.stderr)
+        return 2
     scenario = load_scenario(args.scenario)
     store = TraceStore(args.db)
     judge = None if args.no_judge else JudgeConfig.from_env()

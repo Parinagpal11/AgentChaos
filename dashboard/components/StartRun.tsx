@@ -9,6 +9,7 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
   const router = useRouter();
   const [scenario, setScenario] = useState(scenarios[0]?.name ?? "");
   const [agent, setAgent] = useState(agents[0]?.id ?? "");
+  const [trials, setTrials] = useState(1);
   const [running, setRunning] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const chosen = scenarios.find((item) => item.name === scenario);
@@ -19,8 +20,13 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
     setRunning(true);
     setProblem(null);
     try {
-      const { run } = await api.startRun({ agent, scenario });
-      router.push(`/runs/${run.id}`);
+      if (trials > 1) {
+        const { experiment } = await api.startExperiment({ agent, scenario, trials });
+        router.push(`/experiments/${experiment.id}`);
+      } else {
+        const { run } = await api.startRun({ agent, scenario });
+        router.push(`/runs/${run.id}`);
+      }
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "The run could not be started.");
     } finally {
@@ -48,13 +54,27 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
           <select value={agent} onChange={(event) => setAgent(event.target.value)} disabled={running}>
             {agents.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name}
+                {item.uses_model ? `${item.name} (live model)` : item.name}
               </option>
             ))}
           </select>
         </label>
+        <label>
+          <span>This many times</span>
+          <select
+            className="start-trials"
+            value={trials}
+            onChange={(event) => setTrials(Number(event.target.value))}
+            disabled={running}
+          >
+            <option value={1}>Once</option>
+            <option value={3}>3 trials and a baseline</option>
+            <option value={5}>5 trials and a baseline</option>
+            <option value={10}>10 trials and a baseline</option>
+          </select>
+        </label>
         <button type="submit" disabled={running || !scenario || !agent}>
-          {running ? "Running" : "Run it"}
+          {running ? "Starting" : "Run it"}
         </button>
       </div>
       {chosen && (
@@ -75,9 +95,10 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
           <code>{chosenAgent.name}</code>: {chosenAgent.description}
         </p>
       )}
-      {running && (
-        <p className="start-wait" role="status">
-          Running now. Faults that make the agent wait are real waits, so this takes a few seconds.
+      {trials > 1 && (
+        <p className="start-about">
+          First the task runs once with no faults, to check the agent can do it at all. Then it runs {trials} times
+          with faults, and you get the share of trials it survived.
         </p>
       )}
       {problem && (

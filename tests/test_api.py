@@ -45,11 +45,11 @@ async def test_health_scenarios_and_agents(app):
         }
         scenarios = (await http.get("/scenarios")).json()
         agents = (await http.get("/agents")).json()
-    assert [s["name"] for s in scenarios] == ["corrupted-reads", "flaky-ticketing", "poisoned-output"]
+    assert [s["name"] for s in scenarios] == ["corrupted-reads", "flaky-ticketing", "lost-reply", "poisoned-output"]
     flaky = scenarios[1]
     assert flaky["faults"] == ["rate_limit", "latency"] and flaky["task"].startswith("Close ticket 118")
     assert [(a["id"], a["name"], a["uses_model"]) for a in agents] == [
-        ("careful", "careful-demo", False), ("fragile", "fragile-demo", False),
+        ("careful", "careful-demo", False), ("fragile", "fragile-demo", False), ("retrying", "retrying-demo", False),
     ]
     assert all("no LLM" in a["description"] for a in agents)
 
@@ -169,7 +169,7 @@ async def test_runs_started_together_do_not_mix(app):
         }
 
     assert (results["careful"]["run"]["score"], results["fragile"]["run"]["score"]) == (100.0, 42.9)
-    assert [c["seq"] for c in traces["careful"]] == list(range(1, 8))  # each run counts its own calls
+    assert [c["seq"] for c in traces["careful"]] == list(range(1, 9))  # each run counts its own calls
     assert [c["seq"] for c in traces["fragile"]] == [1]
     assert results["careful"]["run"]["status"] == "completed" and results["fragile"]["run"]["status"] == "errored"
 

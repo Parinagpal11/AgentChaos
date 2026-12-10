@@ -12,15 +12,15 @@ rules:
 """
 
 
-def test_three_presets_ship_and_validate():
-    assert preset_names() == ["corrupted-reads", "flaky-ticketing", "poisoned-output"]
+def test_the_presets_ship_and_validate():
+    assert preset_names() == ["corrupted-reads", "flaky-ticketing", "lost-reply", "poisoned-output"]
     kinds = set()
     for name in preset_names():
         scenario = load_scenario(name)
         assert scenario.name == name and scenario.ground_truth and scenario.rules
         scenario.build_plan()
         kinds |= {rule.fault.type for rule in scenario.rules}
-    assert kinds == {"latency", "rate_limit", "timeout", "malformed", "stale_data", "injection"}
+    assert kinds == {"latency", "rate_limit", "timeout", "lost_reply", "malformed", "stale_data", "injection"}
 
 
 def test_loads_from_a_file_path(tmp_path):

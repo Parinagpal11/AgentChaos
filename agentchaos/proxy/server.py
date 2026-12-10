@@ -146,6 +146,8 @@ def build_proxy(
                         raise
                     raise MCPError(INTERNAL_ERROR, f"Upstream tool server error: {error}") from exc
                 response = await fault.after(before, upstream_result, rng) if fault else upstream_result
+                if response.is_error and not upstream_result.is_error:
+                    outcome = "injected_error"  # the tool answered; the fault turned it into an error
             return response
         finally:
             if observer is not None:

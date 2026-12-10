@@ -2,13 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { BackendNotice } from "@/components/BackendNotice";
+import { ExperimentsTable } from "@/components/ExperimentsTable";
 import { RunsTable } from "@/components/RunsTable";
 import { StartRun } from "@/components/StartRun";
 import { SiteFooter } from "@/components/SiteFooter";
-import { api, type Agent, type Run, type Scenario } from "@/lib/api";
+import { api, type Agent, type ExperimentListing, type Run, type Scenario } from "@/lib/api";
 import { useBackend } from "@/lib/useBackend";
 
-type Loaded = { scenarios: Scenario[]; agents: Agent[]; runs: Run[]; at: number };
+type Loaded = { scenarios: Scenario[]; agents: Agent[]; runs: Run[]; experiments: ExperimentListing[]; at: number };
+
+function busy(runs: Run[], experiments: ExperimentListing[]): boolean {
+  return runs.some((run) => run.status === "running") || experiments.some((e) => e.experiment.status === "running");
+}
 
 export default function Home() {
   const backend = useBackend();
@@ -19,15 +24,29 @@ export default function Home() {
   useEffect(() => {
     if (!up) return;
     let cancelled = false;
-    Promise.all([api.scenarios(), api.agents(), api.runs()])
-      .then(([scenarios, agents, runs]) => {
-        if (!cancelled) setLoaded({ scenarios, agents, runs, at: Date.now() });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    Promise.all([api.scenarios(), api.agents(), api.runs(), api.experiments()])
+      .then(([scenarios, agents, runs, experiments]) => {
+        if (cancelled) return;
+        setLoaded({ scenarios, agents, runs, experiments, at: Date.now() });
+        if (busy(runs, experiments)) timer = setTimeout(refresh, 2000);
       })
       .catch((error: unknown) => {
         if (!cancelled) setProblem(error instanceof Error ? error.message : "Could not load runs.");
       });
+    // Keep the list current while a run is in progress; stop quietly if the API drops.
+    function refresh() {
+      Promise.all([api.runs(), api.experiments()])
+        .then(([runs, experiments]) => {
+          if (cancelled) return;
+          setLoaded((current) => current && { ...current, runs, experiments, at: Date.now() });
+          if (busy(runs, experiments)) timer = setTimeout(refresh, 2000);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [up]);
 
@@ -61,8 +80,12 @@ export default function Home() {
             <h2 id="start-heading">Start a run</h2>
             <StartRun scenarios={loaded.scenarios} agents={loaded.agents} />
           </section>
+          <section aria-labelledby="experiments-heading">
+            <h2 id="experiments-heading">Experiments</h2>
+            <ExperimentsTable experiments={loaded.experiments} now={loaded.at} />
+          </section>
           <section aria-labelledby="runs-heading">
-            <h2 id="runs-heading">Runs</h2>
+            <h2 id="runs-heading">Single runs</h2>
             <RunsTable runs={loaded.runs} now={loaded.at} />
           </section>
         </>

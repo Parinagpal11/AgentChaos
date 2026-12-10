@@ -7,10 +7,10 @@ item's state changes.
 | # | Item | State |
 | --- | --- | --- |
 | 1 | `agentchaos proxy` for your own MCP server (stdio and HTTP) | done, tested |
-| 2 | Real LLM agent (OpenAI-compatible), cached replies, background runs with a live view | in progress |
-| 3 | Repeated trials with pass rates, no-fault baseline, inconclusive result | not started |
-| 4 | Lost-reply fault and duplicate-side-effect check | not started |
-| 5 | More faults: schema drift, empty response, server error | not started |
+| 2 | Real LLM agent (OpenAI-compatible), cached replies, background runs with a live view | done, tested with stand-in models; live Gemini run still to do once the user adds a key |
+| 3 | Repeated trials with pass rates, no-fault baseline, inconclusive result (CLI `--trials`, `/experiments`, dashboard page) | done, tested; browser-checked with a stand-in model |
+| 4 | Lost-reply fault (`lost_reply`), `duplicate_effects` check, `lost-reply` preset, `retrying` demo agent, `list_emails` tool | done, tested |
+| 5 | More faults: schema drift, empty response, server error | next |
 | 6 | Compare two runs | not started |
 | 7 | `agentchaos init` and a GitHub Actions example | not started |
 | 8 | Model comparison table in the dashboard | not started |
@@ -29,4 +29,7 @@ item's state changes.
 - The user commits and pushes themselves. Give exact commands.
 - The user's keys live only in `.env`. Never print them.
 - Deployment (Neon, Render, Vercel) waits until the product is finished.
+- Browser checks run in the cloud container (`/home/claude/ac`, `shotwork/exp.js`,
+  `fakemodel.py` as the model provider); open the dashboard as `localhost`, not
+  `127.0.0.1`, or CORS blocks it.
 - The project will be renamed later; the name does not matter for now.

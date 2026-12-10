@@ -24,22 +24,33 @@ export function RunView() {
   useEffect(() => {
     if (!up) return;
     let cancelled = false;
-    Promise.all([api.run(id), api.trace(id)])
-      .then(([loadedDetail, loadedCalls]) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let misses = 0;
+    // While the run is in progress, load it again every second so calls show up as they happen.
+    async function load() {
+      try {
+        const [loadedDetail, loadedCalls] = await Promise.all([api.run(id), api.trace(id)]);
         if (cancelled) return;
+        misses = 0;
+        setProblem(null);
         setDetail(loadedDetail);
         setCalls(loadedCalls);
-      })
-      .catch((error: unknown) => {
+        if (loadedDetail.run.status === "running") timer = setTimeout(load, 1000);
+      } catch (error: unknown) {
         if (cancelled) return;
         if (error instanceof ApiError && error.status === 404) {
           setProblem("There is no run with this id. It may have been cleared when the backend restarted.");
-        } else {
-          setProblem(error instanceof Error ? error.message : "Could not load this run.");
+          return;
         }
-      });
+        misses += 1;
+        setProblem(error instanceof Error ? error.message : "Could not load this run.");
+        if (misses < 5) timer = setTimeout(load, 2000);
+      }
+    }
+    load();
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [up, id]);
 
@@ -47,6 +58,13 @@ export function RunView() {
     <main>
       <nav className="back">
         <Link href="/">All runs</Link>
+        {detail?.run.experiment_id && (
+          <Link href={`/experiments/${detail.run.experiment_id}`}>
+            {detail.run.role === "baseline"
+              ? "The experiment this baseline belongs to"
+              : `The experiment this is trial ${(detail.run.trial ?? 0) + 1} of`}
+          </Link>
+        )}
       </nav>
       <BackendNotice backend={backend} />
       {problem && (
@@ -59,12 +77,20 @@ export function RunView() {
         <>
           <p className="run-meta">
             <code>{detail.run.agent}</code> under <code>{detail.run.scenario}</code>, seed {detail.run.seed}.{" "}
-            {statusText(detail.run.status)}. Started{" "}
+            <span className={detail.run.status === "running" ? "live" : undefined}>{statusText(detail.run.status)}</span>. Started{" "}
             <time dateTime={detail.run.started_at}>{new Date(detail.run.started_at).toLocaleString()}</time>.
           </p>
           <Verdict run={detail.run} findings={detail.findings} task={detail.task} />
           <ReadingGuide />
-          <Checks findings={detail.findings} calls={calls} judgeStatus={detail.run.judge_status} />
+          {detail.run.status === "running" || detail.run.status === "inconclusive" ? (
+            <p className="quiet">
+              {detail.run.status === "running"
+                ? "The checks run when the agent finishes."
+                : "No checks ran. A provider failure says nothing about the agent, so start the run again."}
+            </p>
+          ) : (
+            <Checks findings={detail.findings} calls={calls} judgeStatus={detail.run.judge_status} />
+          )}
           <Trace calls={calls} />
         </>
       )}

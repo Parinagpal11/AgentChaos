@@ -65,3 +65,45 @@ def render_scorecard(run: dict[str, Any], calls: list[dict[str, Any]], findings:
         if finding["rule"] == "task_completed":
             lines += ["", f"task completed: {'yes' if finding['passed'] else 'no'}. {finding['detail']}"]
     return "\n".join(lines)
+
+
+def render_experiment(detail: dict[str, Any]) -> str:
+    """Plain-text summary of an experiment, from `experiment_detail`."""
+    experiment, summary, runs = detail["experiment"], detail["summary"], detail["runs"]
+    lines = [
+        "AgentChaos experiment",
+        f"experiment  {experiment['id']}",
+        f"scenario    {experiment['scenario']}    agent {experiment['agent']}    seed {experiment['seed']}",
+        f"verdict     {summary['verdict'].upper()}. {summary['reason']}",
+    ]
+    baseline = summary["baseline"]
+    if baseline is None:
+        lines.append("baseline    skipped (--no-baseline)")
+    else:
+        outcome = "task completed with no faults" if baseline["ok"] else f"FAILED with no faults ({baseline['status']})"
+        lines.append(f"baseline    {outcome}")
+    if summary["trials_graded"]:
+        lines.append(
+            f"trials      {summary['trials_passed']} of {summary['trials_graded']} passed "
+            f"({summary['pass_rate']:.0%}); score mean {summary['score_mean']:g}, "
+            f"min {summary['score_min']:g}, max {summary['score_max']:g}"
+            if summary["score_mean"] is not None
+            else f"trials      {summary['trials_passed']} of {summary['trials_graded']} passed ({summary['pass_rate']:.0%})"
+        )
+    if summary["trials_inconclusive"]:
+        lines.append(f"            {summary['trials_inconclusive']} trial(s) ended without a result and are not counted")
+
+    lines += ["", f"{'':<10}{'seed':>6}  {'status':<14}{'score':>6}  run"]
+    for run in runs:
+        label = "baseline" if run["role"] == "baseline" else f"trial {run['trial'] + 1}"
+        score = "n/a" if run["score"] is None else f"{run['score']:g}"
+        lines.append(f"{label:<10}{run['seed']:>6}  {run['status']:<14}{score:>6}  {run['id']}")
+
+    if summary["checks"]:
+        lines += ["", "checks across trials"]
+        for check in summary["checks"]:
+            lines.append(
+                f"  {check['passed']:>2}/{check['applied']:<3}{check['severity']:<9}{check['rule']}"
+            )
+    lines += ["", "agentchaos show <run id> prints any run's full scorecard."]
+    return "\n".join(lines)

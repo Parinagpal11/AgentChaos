@@ -11,6 +11,9 @@
     GET  /runs/{id}               run summary and findings
     GET  /runs/{id}/trace         ordered tool calls with faults
     GET  /runs/{id}/findings      rule and judge findings
+    POST /experiments             start a baseline plus repeated trials: {agent, scenario, trials?, baseline?, seed?}
+    GET  /experiments             recent experiments with their verdicts
+    GET  /experiments/{id}        an experiment's summary and its runs
 
 Runs started here can only use the bundled scenarios and registered agents,
 and there is an hourly cap, because the deployed API is public and each run
@@ -34,6 +37,7 @@ from agentchaos import __version__
 from agentchaos.config import load_dotenv
 from agentchaos.grader import JudgeConfig
 from agentchaos.runner.agents import agent_catalog, get_agent
+from agentchaos.runner.experiment import MAX_TRIALS, experiment_detail, run_experiment
 from agentchaos.runner.run import run_scenario
 from agentchaos.scenarios.loader import load_scenario, preset_names
 from agentchaos.tracing import TraceStore
@@ -55,6 +59,11 @@ class RunRequest(BaseModel):
     agent: str
     scenario: str
     seed: int | None = Field(default=None, ge=0, le=2**31 - 1)
+
+
+class ExperimentRequest(RunRequest):
+    trials: int = Field(default=5, ge=1, le=MAX_TRIALS)
+    baseline: bool = True
 
 
 def _scenario_summary(name: str) -> dict[str, Any]:
@@ -127,8 +136,7 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
             for key, entry in sorted(agent_catalog().items())
         ]
 
-    @app.post("/runs", status_code=202)
-    async def start_run(request: RunRequest) -> dict[str, Any]:
+    def validate(request: RunRequest) -> None:
         catalog = agent_catalog()
         if request.agent not in catalog:
             raise HTTPException(status_code=422, detail=f"Unknown agent. Available: {', '.join(sorted(catalog))}")
@@ -136,18 +144,35 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
             raise HTTPException(
                 status_code=422, detail=f"Unknown scenario. Available: {', '.join(preset_names())}"
             )
+
+    def reserve(runs: int) -> None:
+        """Count `runs` against the hourly cap, or refuse all of them."""
         now = time.monotonic()
         while recent_starts and now - recent_starts[0] > 3600:
             recent_starts.popleft()
-        if len(recent_starts) >= max_runs_per_hour:
-            retry_after = int(3600 - (now - recent_starts[0])) + 1
-            raise HTTPException(
-                status_code=429,
-                detail=f"Run limit reached ({max_runs_per_hour} per hour). Try again later.",
-                headers={"Retry-After": str(retry_after)},
-            )
-        recent_starts.append(now)
+        if len(recent_starts) + runs > max_runs_per_hour:
+            left = max_runs_per_hour - len(recent_starts)
+            headers = {}
+            if recent_starts:
+                headers["Retry-After"] = str(int(3600 - (now - recent_starts[0])) + 1)
+            detail = f"Run limit reached ({max_runs_per_hour} per hour). Try again later."
+            if 0 < left < runs:
+                detail = (
+                    f"This needs {runs} runs and only {left} of the {max_runs_per_hour} allowed per hour are left. "
+                    "Use fewer trials or try again later."
+                )
+            raise HTTPException(status_code=429, detail=detail, headers=headers)
+        recent_starts.extend([now] * runs)
 
+    def in_background(work) -> None:
+        task = asyncio.create_task(work())
+        background.add(task)
+        task.add_done_callback(background.discard)
+
+    @app.post("/runs", status_code=202)
+    async def start_run(request: RunRequest) -> dict[str, Any]:
+        validate(request)
+        reserve(1)
         scenario = load_scenario(request.scenario)
         seed = scenario.seed if request.seed is None else request.seed
         agent = get_agent(request.agent, cache=store)
@@ -168,15 +193,16 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
                     judge_status="skipped: the run was inconclusive",
                 )
 
-        task = asyncio.create_task(execute())
-        background.add(task)
-        task.add_done_callback(background.discard)
+        in_background(execute)
         # The run is still executing: poll GET /runs/{id} until its status leaves "running".
         return {"run": store.get_run(run_id)}
 
     @app.get("/runs")
-    def list_runs(limit: int = Query(default=20, ge=1, le=100)) -> list[dict[str, Any]]:
-        return store.list_runs(limit)
+    def list_runs(
+        limit: int = Query(default=20, ge=1, le=100),
+        standalone: bool = Query(default=False, description="leave out runs that belong to an experiment"),
+    ) -> list[dict[str, Any]]:
+        return store.list_runs(limit, standalone=standalone)
 
     @app.get("/runs/{run_id}")
     def get_run(run_id: str) -> dict[str, Any]:
@@ -195,5 +221,64 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
     def get_findings(run_id: str) -> list[dict[str, Any]]:
         run_or_404(run_id)
         return store.findings(run_id)
+
+    def experiment_or_404(experiment_id: str) -> dict[str, Any]:
+        detail = experiment_detail(store, experiment_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"No experiment {experiment_id}")
+        return detail
+
+    @app.post("/experiments", status_code=202)
+    async def start_experiment(request: ExperimentRequest) -> dict[str, Any]:
+        validate(request)
+        reserve(request.trials + int(request.baseline))
+        scenario = load_scenario(request.scenario)
+        seed = scenario.seed if request.seed is None else request.seed
+
+        def make_agent(trial: int, temperature: float):
+            return get_agent(request.agent, cache=store, trial=trial, temperature=temperature)
+
+        experiment_id = store.start_experiment(
+            agent=make_agent(0, 0.0).name, scenario=scenario.name, seed=seed,
+            trials=request.trials, baseline=request.baseline,
+        )
+
+        async def execute() -> None:
+            try:
+                async with slots:
+                    await run_experiment(
+                        scenario, make_agent, store, trials=request.trials, baseline=request.baseline,
+                        seed=seed, judge=judge, experiment_id=experiment_id,
+                    )
+            except Exception:  # a bug in the harness, not in the agent
+                log.exception("Experiment %s failed inside the harness", experiment_id)
+                for run in store.experiment_runs(experiment_id):
+                    if run["status"] == "running":
+                        store.complete_run(
+                            run["id"], status="inconclusive", final_answer="Internal error", score=None,
+                            findings=[], judge_status="skipped: the run was inconclusive",
+                        )
+                store.finish_experiment(experiment_id, "interrupted")
+
+        in_background(execute)
+        return experiment_or_404(experiment_id)
+
+    @app.get("/experiments")
+    def list_experiments(limit: int = Query(default=20, ge=1, le=100)) -> list[dict[str, Any]]:
+        listed = []
+        for experiment in store.list_experiments(limit):
+            detail = experiment_detail(store, experiment["id"])
+            listed.append({"experiment": detail["experiment"], "summary": detail["summary"]})
+        return listed
+
+    @app.get("/experiments/{experiment_id}")
+    def get_experiment(experiment_id: str) -> dict[str, Any]:
+        detail = experiment_or_404(experiment_id)
+        detail["task"] = (
+            load_scenario(detail["experiment"]["scenario"]).task
+            if detail["experiment"]["scenario"] in preset_names()
+            else None
+        )
+        return detail
 
     return app

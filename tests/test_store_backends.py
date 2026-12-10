@@ -39,7 +39,7 @@ def target(request, tmp_path):
     import psycopg
 
     with psycopg.connect(url) as connection:
-        connection.execute("DROP TABLE IF EXISTS findings, tool_calls, runs")
+        connection.execute("DROP TABLE IF EXISTS findings, tool_calls, runs, experiments, llm_cache")
     return url
 
 

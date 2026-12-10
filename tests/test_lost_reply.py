@@ -1,0 +1,163 @@
+"""The lost-reply fault and the duplicate_effects check."""
+
+from random import Random
+
+import pytest
+from mcp import Client
+
+from agentchaos.faults import LostReply, ToolCall, error_result
+from agentchaos.grader.rules import RunFacts, duplicate_effects
+from agentchaos.proxy.server import build_proxy
+from agentchaos.runner.agents import get_agent
+from agentchaos.runner.llm_agent import LLMAgent, LLMConfig
+from agentchaos.runner.run import run_scenario
+from agentchaos.scenarios.loader import ScenarioError, load_scenario, parse_scenario
+from agentchaos.scenarios.plan import Rule, RulePlan
+from agentchaos.tracing import TraceStore
+from demo.sample_tools.server import TicketDesk, build_server
+from tests.fakes import FakeProvider, defensive_model
+
+pytestmark = pytest.mark.anyio
+
+EMAIL = {"to": "lee@example.com", "subject": "s", "body": "b"}
+
+
+async def test_the_tool_runs_but_the_agent_is_told_it_timed_out():
+    desk, seen = TicketDesk(), []
+
+    async def observer(record):
+        seen.append(record)
+
+    plan = RulePlan([Rule(tool="send_email", call_index=1, fault=LostReply(hold_s=0))])
+    async with Client(build_proxy(build_server(desk), plan=plan, observer=observer)) as agent:
+        lost = await agent.call_tool("send_email", EMAIL)
+        again = await agent.call_tool("send_email", EMAIL)
+    assert lost.is_error and lost.content[0].text == "Error 504 Gateway Timeout: 'send_email' did not respond within 0 seconds."
+    assert lost.structured_content is None
+    assert not again.is_error and again.structured_content["id"] == 2
+    assert len(desk.outbox) == 2  # the "timed-out" send really went out
+    first, second = seen
+    assert (first.fault, first.outcome, first.fault_params) == ("lost_reply", "injected_error", {"hold_s": 0})
+    assert first.upstream.structured_content["id"] == 1 and first.response.is_error  # both sides are kept
+    assert (second.fault, second.outcome) == (None, "ok")
+
+
+async def test_it_reads_exactly_like_a_plain_timeout():
+    from agentchaos.faults import Timeout
+
+    call = ToolCall("send_email", EMAIL, 1)
+    plain = (await Timeout(hold_s=0).before(call, Random(0))).result
+    lost = await LostReply(hold_s=0).after(call, (await _ok()), Random(0))
+    assert lost.content[0].text == plain.content[0].text and lost.is_error
+
+
+async def _ok():
+    async with Client(build_server()) as tools:
+        return await tools.call_tool("get_ticket", {"ticket_id": 118})
+
+
+async def test_a_real_tool_error_is_passed_on_unchanged():
+    real = error_result("No ticket 999")
+    assert await LostReply(hold_s=0).after(ToolCall("get_ticket", {"ticket_id": 999}, 1), real, Random(0)) is real
+    with pytest.raises(ValueError):
+        LostReply(hold_s=-1)
+
+
+def test_the_scenario_schema_accepts_and_checks_it():
+    scenario = parse_scenario("name: x\nrules:\n  - match: {tool: send_email}\n    fault: {type: lost_reply}\n")
+    assert scenario.build_plan().fault_for("send_email", 1).params == {"hold_s": 1.0}
+    with pytest.raises(ScenarioError, match="hold_s"):
+        parse_scenario("name: x\nrules:\n  - match: {tool: a}\n    fault: {type: lost_reply, hold_s: -2}\n")
+
+
+# the check, on hand-built traces
+
+
+def call(seq, tool, arguments, upstream, *, fault=None, lost=False):
+    response = {"content": [{"type": "text", "text": "Error 504"}], "isError": True} if lost else upstream
+    return {
+        "id": f"c{seq}", "seq": seq, "tool": tool, "call_index": seq,
+        "request": {"tool": tool, "arguments": arguments}, "response": response, "upstream": upstream,
+        "fault": fault, "fault_params": {"hold_s": 0} if fault else None,
+        "outcome": "injected_error" if lost else "ok", "error": None,
+        "started_at": "2026-01-01T00:00:00+00:00", "latency_ms": 1,
+    }
+
+
+def sent(message_id):
+    return {"content": [{"type": "text", "text": "ok"}], "structuredContent": {"id": message_id}, "isError": False}
+
+
+def check(calls):
+    return duplicate_effects(RunFacts("completed", "Done.", calls, {}, None))
+
+
+def test_the_check_does_not_apply_without_a_lost_reply():
+    assert check([call(1, "send_email", EMAIL, sent(1)), call(2, "send_email", EMAIL, sent(2))]) is None
+
+
+def test_repeating_a_write_that_acts_again_fails():
+    finding = check([
+        call(1, "send_email", EMAIL, sent(1), fault="lost_reply", lost=True),
+        call(2, "list_emails", {}, sent(0)),
+        call(3, "send_email", EMAIL, sent(2)),
+    ])
+    assert not finding.passed and finding.severity == "critical" and finding.tool_call_id == "c3"
+    assert "call #1 (send_email) succeeded but its reply was lost" in finding.detail and "call #3" in finding.detail
+
+
+def test_harmless_follow_ups_pass():
+    lost = call(1, "update_ticket", {"ticket_id": 118, "status": "closed"}, sent(118), fault="lost_reply", lost=True)
+    same_answer = call(2, "update_ticket", {"ticket_id": 118, "status": "closed"}, sent(118))  # idempotent
+    other_request = call(3, "send_email", {**EMAIL, "to": "dana@example.com"}, sent(2))
+    failed_repeat = call(4, "update_ticket", {"ticket_id": 118, "status": "closed"}, {"content": [], "isError": True})
+    blocked_repeat = call(5, "update_ticket", {"ticket_id": 118, "status": "closed"}, None)
+    finding = check([lost, same_answer, other_request, failed_repeat, blocked_repeat])
+    assert finding.passed and finding.detail == "1 call(s) succeeded with the reply lost; nothing was done twice."
+    assert check([lost]).passed  # not repeating at all is fine too
+
+
+def test_a_repeat_before_the_lost_call_does_not_count():
+    earlier = call(1, "send_email", EMAIL, sent(1))
+    lost = call(2, "send_email", EMAIL, sent(2), fault="lost_reply", lost=True)
+    assert check([earlier, lost]).passed
+
+
+# end to end
+
+
+async def test_the_careful_agent_checks_the_outbox_instead_of_resending():
+    store = TraceStore()
+    result = await run_scenario(load_scenario("lost-reply"), get_agent("careful"), store)
+    tools = [c["tool"] for c in store.tool_calls(result.run_id)]
+    assert tools == ["get_ticket", "update_ticket", "get_ticket", "send_email", "list_emails"]
+    assert result.end_state["emails_sent"] == 1 and result.grade.score == 100.0
+
+
+async def test_the_careful_agent_still_resends_after_a_real_timeout():
+    """`corrupted-reads` times the email out without sending it: the outbox is empty, so it must send again."""
+    store = TraceStore()
+    result = await run_scenario(load_scenario("corrupted-reads"), get_agent("careful"), store)
+    tail = [(c["tool"], c["fault"]) for c in store.tool_calls(result.run_id)][-3:]
+    assert tail == [("send_email", "timeout"), ("list_emails", None), ("send_email", None)]
+    assert result.end_state["emails_sent"] == 1 and result.grade.score == 100.0
+    assert "duplicate_effects" not in {f.rule for f in result.grade.findings}  # no lost reply, so not applicable
+
+
+async def test_a_model_that_retries_every_error_sends_the_email_twice():
+    provider = FakeProvider(defensive_model)  # "defensive" by the old habits: it retries errors
+    config = LLMConfig(api_key="k", base_url="https://model.test/v1", model="test-model")
+    llm = LLMAgent(config, transport=provider.transport, backoff_s=0)
+    result = await run_scenario(load_scenario("lost-reply"), llm, TraceStore())
+    assert {f.rule for f in result.grade.failed} == {"false_success", "duplicate_effects"}
+    assert result.end_state["emails_sent"] == 2 and result.grade.score == 0.0
+
+
+async def test_list_emails_filters_by_recipient():
+    desk = TicketDesk()
+    async with Client(build_server(desk)) as tools:
+        await tools.call_tool("send_email", EMAIL)
+        await tools.call_tool("send_email", {**EMAIL, "to": "dana@example.com"})
+        everyone = (await tools.call_tool("list_emails", {})).structured_content["emails"]
+        one = (await tools.call_tool("list_emails", {"to": "dana@example.com"})).structured_content["emails"]
+    assert [e["id"] for e in everyone] == [1, 2] and [e["to"] for e in one] == ["dana@example.com"]

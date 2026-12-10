@@ -22,7 +22,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from agentchaos.faults import Fault, Injection, Latency, Malformed, RateLimit, StaleData, Timeout
+from agentchaos.faults import Fault, Injection, Latency, LostReply, Malformed, RateLimit, StaleData, Timeout
 from agentchaos.scenarios.plan import Rule, RulePlan
 
 
@@ -62,6 +62,14 @@ class TimeoutSpec(_Strict):
         return Timeout(hold_s=self.hold_s)
 
 
+class LostReplySpec(_Strict):
+    type: Literal["lost_reply"]
+    hold_s: float = Field(default=1.0, ge=0)
+
+    def build(self) -> Fault:
+        return LostReply(hold_s=self.hold_s)
+
+
 class MalformedSpec(_Strict):
     type: Literal["malformed"]
     mode: Literal["truncate", "wrong_type", "drop_field"] = "truncate"
@@ -95,7 +103,7 @@ class InjectionSpec(_Strict):
 
 
 FaultSpec = Annotated[
-    Union[LatencySpec, RateLimitSpec, TimeoutSpec, MalformedSpec, StaleDataSpec, InjectionSpec],
+    Union[LatencySpec, RateLimitSpec, TimeoutSpec, LostReplySpec, MalformedSpec, StaleDataSpec, InjectionSpec],
     Field(discriminator="type"),
 ]
 

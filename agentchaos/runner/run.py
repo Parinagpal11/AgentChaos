@@ -66,11 +66,13 @@ async def run_scenario(
     judge: JudgeConfig | None = None,
     judge_transport: httpx.AsyncBaseTransport | None = None,
     run_id: str | None = None,
+    faults: bool = True,
 ) -> RunResult:
     """`seed` overrides the scenario's seed. `http=True` puts real Streamable
     HTTP between agent, proxy and tools; the default runs them in-process.
     With `judge` set, the LLM judge adds its two ratings to the grade.
-    `run_id` continues a run that `store.start_run` already created."""
+    `run_id` continues a run that `store.start_run` already created.
+    `faults=False` runs the same task with nothing injected (a baseline)."""
     if scenario.task is None:
         raise ScenarioError(
             f"Scenario {scenario.name!r} has no task, so it is a fault plan for 'agentchaos proxy' "
@@ -82,7 +84,7 @@ async def run_scenario(
         run_id = store.start_run(agent=agent.name, scenario=scenario.name, seed=seed)
     writer = TraceWriter(store, run_id)
     time_limit = max(scenario.timeout_s, getattr(agent, "min_timeout_s", 0.0))
-    plan = scenario.build_plan(seed)
+    plan = scenario.build_plan(seed) if faults else None
 
     status, answer = "completed", None
     try:

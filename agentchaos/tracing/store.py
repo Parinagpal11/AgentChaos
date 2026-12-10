@@ -79,6 +79,17 @@ TABLES = (
     reply         TEXT NOT NULL,
     created_at    TEXT NOT NULL
 )""",
+    """CREATE TABLE IF NOT EXISTS experiments (
+    id            TEXT PRIMARY KEY,
+    agent         TEXT NOT NULL,
+    scenario      TEXT NOT NULL,
+    seed          INTEGER NOT NULL,
+    trials        INTEGER NOT NULL,
+    baseline      INTEGER NOT NULL,
+    status        TEXT NOT NULL,
+    started_at    TEXT NOT NULL,
+    finished_at   TEXT
+)""",
 )
 
 # Columns added after the first release; existing databases gain them on open.
@@ -86,6 +97,9 @@ ADDED_COLUMNS = (
     ("runs", "judge_status", "TEXT"),
     ("findings", "rating", "INTEGER"),
     ("findings", "position", "INTEGER"),  # order the findings were produced in
+    ("runs", "experiment_id", "TEXT"),  # set when the run is one of an experiment's
+    ("runs", "role", "TEXT"),  # "baseline" or "trial" within an experiment
+    ("runs", "trial", "INTEGER"),
 )
 
 Statement = tuple[str, Sequence[Any]]
@@ -208,17 +222,65 @@ class TraceStore:
 
     # runs
 
-    def start_run(self, *, agent: str, scenario: str, seed: int) -> str:
+    def start_run(
+        self,
+        *,
+        agent: str,
+        scenario: str,
+        seed: int,
+        experiment_id: str | None = None,
+        role: Literal["baseline", "trial"] | None = None,
+        trial: int | None = None,
+    ) -> str:
         run_id = str(uuid.uuid4())
         self._db.write(
             [
                 (
-                    "INSERT INTO runs (id, agent, scenario, seed, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)",
-                    (run_id, agent, scenario, seed, _now()),
+                    "INSERT INTO runs (id, agent, scenario, seed, status, started_at, experiment_id, role, trial) "
+                    "VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)",
+                    (run_id, agent, scenario, seed, _now(), experiment_id, role, trial),
                 )
             ]
         )
         return run_id
+
+    # experiments: one no-fault baseline run plus repeated trials of a scenario
+
+    def start_experiment(self, *, agent: str, scenario: str, seed: int, trials: int, baseline: bool) -> str:
+        experiment_id = str(uuid.uuid4())
+        self._db.write(
+            [
+                (
+                    "INSERT INTO experiments (id, agent, scenario, seed, trials, baseline, status, started_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'running', ?)",
+                    (experiment_id, agent, scenario, seed, trials, int(baseline), _now()),
+                )
+            ]
+        )
+        return experiment_id
+
+    def finish_experiment(self, experiment_id: str, status: Literal["completed", "interrupted"] = "completed") -> None:
+        self._db.write(
+            [("UPDATE experiments SET status = ?, finished_at = ? WHERE id = ?", (status, _now(), experiment_id))]
+        )
+
+    @staticmethod
+    def _experiment(row: dict[str, Any]) -> dict[str, Any]:
+        return {**row, "baseline": bool(row["baseline"])}
+
+    def get_experiment(self, experiment_id: str) -> dict[str, Any] | None:
+        rows = self._db.read("SELECT * FROM experiments WHERE id = ?", (experiment_id,))
+        return self._experiment(rows[0]) if rows else None
+
+    def list_experiments(self, limit: int = 20) -> list[dict[str, Any]]:
+        rows = self._db.read("SELECT * FROM experiments ORDER BY started_at DESC LIMIT ?", (limit,))
+        return [self._experiment(row) for row in rows]
+
+    def experiment_runs(self, experiment_id: str) -> list[dict[str, Any]]:
+        """The baseline first, then the trials in order."""
+        return self._db.read(
+            "SELECT * FROM runs WHERE experiment_id = ? ORDER BY role, trial, started_at", (experiment_id,)
+        )
 
     def finish_run(self, run_id: str, *, status: RunStatus, final_answer: str | None = None) -> None:
         self._db.write(
@@ -248,14 +310,27 @@ class TraceStore:
                     for row in stale
                 ]
             )
+        # An experiment is stale once it has no run that is still in progress.
+        self._db.write(
+            [
+                (
+                    "UPDATE experiments SET status = 'interrupted', finished_at = ? WHERE status = 'running' "
+                    "AND started_at < ? AND id NOT IN "
+                    "(SELECT experiment_id FROM runs WHERE status = 'running' AND experiment_id IS NOT NULL)",
+                    (_now(), cutoff),
+                )
+            ]
+        )
         return len(stale)
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         rows = self._db.read("SELECT * FROM runs WHERE id = ?", (run_id,))
         return rows[0] if rows else None
 
-    def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        return self._db.read("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,))
+    def list_runs(self, limit: int = 20, *, standalone: bool = False) -> list[dict[str, Any]]:
+        """Newest first. `standalone=True` leaves out runs that belong to an experiment."""
+        where = "WHERE experiment_id IS NULL " if standalone else ""
+        return self._db.read(f"SELECT * FROM runs {where}ORDER BY started_at DESC LIMIT ?", (limit,))
 
     # grading
 

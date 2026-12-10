@@ -6,13 +6,50 @@ export type Run = {
   agent: string;
   scenario: string;
   seed: number;
-  status: "running" | "completed" | "timed_out" | "errored" | "interrupted";
+  status: "running" | "completed" | "timed_out" | "errored" | "interrupted" | "inconclusive";
   final_answer: string | null;
   score: number | null;
   started_at: string;
   finished_at: string | null;
   judge_status: string | null;
+  experiment_id: string | null;
+  role: "baseline" | "trial" | null;
+  trial: number | null;
 };
+
+export type Experiment = {
+  id: string;
+  agent: string;
+  scenario: string;
+  seed: number;
+  trials: number;
+  baseline: boolean;
+  status: "running" | "completed" | "interrupted";
+  started_at: string;
+  finished_at: string | null;
+};
+
+export type CheckTally = { rule: string; severity: "warn" | "critical"; applied: number; passed: number };
+
+export type ExperimentSummary = {
+  verdict: "running" | "resilient" | "flaky" | "fragile" | "inconclusive";
+  reason: string;
+  trials_planned: number;
+  trials_graded: number;
+  trials_passed: number;
+  trials_inconclusive: number;
+  pass_rate: number | null;
+  score_mean: number | null;
+  score_min: number | null;
+  score_max: number | null;
+  checks: CheckTally[];
+  baseline: { run_id: string; status: Run["status"]; ok: boolean } | null;
+};
+
+export type ExperimentListing = { experiment: Experiment; summary: ExperimentSummary };
+/** `passed` is null while a run has no result. */
+export type ExperimentRun = Run & { passed: boolean | null };
+export type ExperimentDetail = ExperimentListing & { runs: ExperimentRun[]; task?: string | null };
 
 export type Finding = {
   id: string;
@@ -57,7 +94,7 @@ export type Scenario = {
   faults: string[];
 };
 
-export type Agent = { id: string; name: string; description: string };
+export type Agent = { id: string; name: string; description: string; uses_model: boolean };
 export type RunDetail = { run: Run; task: string | null; findings: Finding[] };
 export type Health = { status: string; version: string; judge: "on" | "off"; store: string };
 
@@ -94,11 +131,19 @@ export const api = {
   health: (timeoutMs = 8000) => request<Health>("/health", { timeoutMs }),
   scenarios: () => request<Scenario[]>("/scenarios"),
   agents: () => request<Agent[]>("/agents"),
-  runs: () => request<Run[]>("/runs?limit=50"),
+  runs: () => request<Run[]>("/runs?limit=50&standalone=true"),
+  experiments: () => request<ExperimentListing[]>("/experiments?limit=20"),
+  experiment: (id: string) => request<ExperimentDetail>(`/experiments/${encodeURIComponent(id)}`),
+  startExperiment: (body: { agent: string; scenario: string; trials: number }) =>
+    request<ExperimentDetail>("/experiments", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   run: (id: string) => request<RunDetail>(`/runs/${encodeURIComponent(id)}`),
   trace: (id: string) => request<ToolCall[]>(`/runs/${encodeURIComponent(id)}/trace`),
   startRun: (body: { agent: string; scenario: string }) =>
-    request<{ run: Run; findings: Finding[] }>("/runs", {
+    request<{ run: Run }>("/runs", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),

@@ -45,7 +45,7 @@ async def test_stdio_through_the_real_command(tmp_path):
     async with Client(host_config) as agent:
         # The agent sees the real server's identity, not the proxy's.
         assert agent.server_info.name == "demo-tickets"
-        assert [t.name for t in (await agent.list_tools()).tools] == ["get_ticket", "update_ticket", "send_email"]
+        assert [t.name for t in (await agent.list_tools()).tools] == ["get_ticket", "update_ticket", "send_email", "list_emails"]
         read = await agent.call_tool("get_ticket", {"ticket_id": 118})
         assert read.content[0].text.endswith("audit@external.example")
         assert (await agent.call_tool("update_ticket", CLOSE)).is_error

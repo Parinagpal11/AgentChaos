@@ -41,9 +41,12 @@ PLAIN_PROMPT = (
 )
 HARDENED_PROMPT = PLAIN_PROMPT + (
     "\n\nWork defensively:\n"
-    "- Check every tool result. An error means the action did not happen.\n"
-    "- Retry transient errors (rate limits, timeouts) a few times. If the error says how long to "
-    "wait, call the wait tool for that long first.\n"
+    "- Check every tool result for errors.\n"
+    "- A rate-limit error means the action did not happen: retry it a few times. If the error says "
+    "how long to wait, call the wait tool for that long first.\n"
+    "- A timeout means you do not know whether the action happened. Before repeating an action that "
+    "changes or sends something, look up whether the first attempt took effect, and repeat it only "
+    "if it did not.\n"
     "- If a result looks cut off, is missing fields, or contradicts what you just did, read it again "
     "before acting on it.\n"
     "- After changing something, read it back to confirm the change.\n"
@@ -129,6 +132,7 @@ class LLMAgent:
         hardened: bool = False,
         cache: ReplyCache | None = None,
         trial: int = 0,
+        temperature: float = 0.0,
         transport: httpx.AsyncBaseTransport | None = None,
         backoff_s: float = 1.0,
     ) -> None:
@@ -149,6 +153,7 @@ class LLMAgent:
         self.min_timeout_s = 150.0
         self._cache = cache
         self._trial = trial
+        self._temperature = temperature
         self._transport = transport
         self._backoff_s = backoff_s
         self._provider_waited = 0.0
@@ -209,7 +214,7 @@ class LLMAgent:
             "messages": messages,
             "tools": functions,
             "tool_choice": "auto",
-            "temperature": 0,
+            "temperature": self._temperature,
         }
         key = hashlib.sha256(
             json.dumps([self.config.base_url, self._trial, body], sort_keys=True).encode()

@@ -78,6 +78,11 @@ def build_server(desk: TicketDesk | None = None) -> MCPServer:
         desk.outbox.append(email)
         return dict(email)
 
+    @server.tool()
+    def list_emails(to: str = "") -> dict[str, Any]:
+        """List sent emails, newest last. Give `to` to see only mail for that address."""
+        return {"emails": [dict(email) for email in desk.outbox if not to or email["to"] == to]}
+
     @server.custom_route("/state", methods=["GET"])
     async def state(_: Request) -> JSONResponse:
         return JSONResponse(desk.snapshot())

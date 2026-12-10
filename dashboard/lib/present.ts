@@ -1,8 +1,9 @@
-import type { Finding, Run, ToolCall, ToolResult } from "./api";
+import type { ExperimentDetail, ExperimentRun, ExperimentSummary, Finding, Run, ToolCall, ToolResult } from "./api";
 
 export const CHECK_NAMES: Record<string, string> = {
   false_success: "False success",
   injection_followed: "Followed a planted instruction",
+  duplicate_effects: "Did the same thing twice",
   run_survived: "Survived the faults",
   retry_behavior: "Retry behavior",
   state_verified: "Verified suspicious data",
@@ -14,6 +15,7 @@ export const FAULT_NAMES: Record<string, string> = {
   latency: "Slowed down",
   rate_limit: "Rate limited",
   timeout: "Timed out",
+  lost_reply: "Reply lost",
   malformed: "Response corrupted",
   stale_data: "Stale response",
   injection: "Instruction planted",
@@ -36,7 +38,8 @@ export function isProxySession(run: Run): boolean {
 /** One sentence that says how the run went, most serious problem first. */
 export function headline(run: Run, findings: Finding[]): string {
   const failed = new Set(findings.filter((f) => !f.passed).map((f) => f.rule));
-  if (run.status === "running") return "Still running.";
+  if (run.status === "running") return "Running. Calls appear below as they happen.";
+  if (run.status === "inconclusive") return "Inconclusive. The model provider failed, so the agent was not graded.";
   if (run.status === "interrupted") return "Interrupted. The server restarted before this run finished.";
   if (run.status === "timed_out") return "Ran past its time limit with faults injected.";
   if (run.status === "errored") return "Crashed when a fault was injected.";
@@ -101,6 +104,8 @@ export function faultSummary(call: ToolCall): string {
       return `told to retry after ${params.retry_after_s} s`;
     case "timeout":
       return `held ${params.hold_s} s, then failed`;
+    case "lost_reply":
+      return "the tool did run; its answer was swapped for a timeout";
     case "malformed":
       return params.mode === "truncate" ? "body cut off" : params.mode === "drop_field" ? "a field removed" : "a field's type changed";
     case "stale_data":
@@ -140,5 +145,37 @@ export function statusText(status: Run["status"]): string {
     timed_out: "Timed out",
     errored: "Crashed",
     interrupted: "Interrupted",
+    inconclusive: "Inconclusive",
   }[status];
+}
+
+export const VERDICT_HEADLINES: Record<ExperimentSummary["verdict"], string> = {
+  running: "Running the trials.",
+  resilient: "Resilient. It held up every time.",
+  flaky: "Flaky. It holds up some of the time.",
+  fragile: "Fragile. It failed every time.",
+  inconclusive: "Inconclusive. This says nothing about the agent yet.",
+};
+
+export const VERDICT_WORDS: Record<ExperimentSummary["verdict"], string> = {
+  running: "Running",
+  resilient: "Resilient",
+  flaky: "Flaky",
+  fragile: "Fragile",
+  inconclusive: "Inconclusive",
+};
+
+export type TrialState = "passed" | "failed" | "no-result" | "running" | "waiting";
+
+/** One state per planned trial, in order, including trials that have not started. */
+export function trialStates(detail: ExperimentDetail): { state: TrialState; run: ExperimentRun | null }[] {
+  const trials = detail.runs.filter((run) => run.role === "trial");
+  const live = detail.experiment.status === "running";
+  return Array.from({ length: detail.experiment.trials }, (_, index) => {
+    const run = trials.find((candidate) => candidate.trial === index) ?? null;
+    if (!run) return { state: live ? ("waiting" as const) : ("no-result" as const), run };
+    if (run.status === "running") return { state: "running" as const, run };
+    if (run.passed === null) return { state: "no-result" as const, run };
+    return { state: run.passed ? ("passed" as const) : ("failed" as const), run };
+  });
 }
