@@ -3,9 +3,16 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, type Agent, type Scenario } from "@/lib/api";
+import { agentLabel, scenarioCopy, scenarioTitle } from "@/lib/plain";
 import { FAULT_NAMES } from "@/lib/present";
 
-export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents: Agent[] }) {
+export function StartRun({
+  scenarios,
+  agents,
+}: {
+  scenarios: Scenario[];
+  agents: Agent[];
+}) {
   const router = useRouter();
   const [scenario, setScenario] = useState(scenarios[0]?.name ?? "");
   const [agent, setAgent] = useState(agents[0]?.id ?? "");
@@ -21,14 +28,22 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
     setProblem(null);
     try {
       if (trials > 1) {
-        const { experiment } = await api.startExperiment({ agent, scenario, trials });
+        const { experiment } = await api.startExperiment({
+          agent,
+          scenario,
+          trials,
+        });
         router.push(`/experiments/${experiment.id}`);
       } else {
         const { run } = await api.startRun({ agent, scenario });
         router.push(`/runs/${run.id}`);
       }
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : "The run could not be started.");
+      setProblem(
+        error instanceof Error
+          ? error.message
+          : "The run could not be started.",
+      );
     } finally {
       // The router keeps this page's state while another page is open, so the
       // form must not come back still showing "Running".
@@ -40,27 +55,35 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
     <form className="start" onSubmit={start}>
       <div className="start-fields">
         <label>
-          <span>Break the tools like this</span>
-          <select value={scenario} onChange={(event) => setScenario(event.target.value)} disabled={running}>
+          <span>What goes wrong</span>
+          <select
+            value={scenario}
+            onChange={(event) => setScenario(event.target.value)}
+            disabled={running}
+          >
             {scenarios.map((item) => (
               <option key={item.name} value={item.name}>
-                {item.name}
+                {scenarioTitle(item.name)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          <span>Against this agent</span>
-          <select value={agent} onChange={(event) => setAgent(event.target.value)} disabled={running}>
+          <span>Which assistant</span>
+          <select
+            value={agent}
+            onChange={(event) => setAgent(event.target.value)}
+            disabled={running}
+          >
             {agents.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.uses_model ? `${item.name} (live model)` : item.name}
+                {agentLabel(item)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          <span>This many times</span>
+          <span>How many times</span>
           <select
             className="start-trials"
             value={trials}
@@ -68,37 +91,49 @@ export function StartRun({ scenarios, agents }: { scenarios: Scenario[]; agents:
             disabled={running}
           >
             <option value={1}>Once</option>
-            <option value={3}>3 trials and a baseline</option>
-            <option value={5}>5 trials and a baseline</option>
-            <option value={10}>10 trials and a baseline</option>
+            <option value={3}>3 times, plus a practice round</option>
+            <option value={5}>5 times, plus a practice round</option>
+            <option value={10}>10 times, plus a practice round</option>
           </select>
         </label>
         <button type="submit" disabled={running || !scenario || !agent}>
-          {running ? "Starting" : "Run it"}
+          {running ? "Starting" : "Run the test"}
         </button>
       </div>
       {chosen && (
-        <p className="start-about">
-          {chosen.description}{" "}
-          <span className="start-task">The agent is asked: &ldquo;{chosen.task}&rdquo;</span>{" "}
-          <span className="start-faults">
-            {chosen.faults.map((fault) => (
-              <span key={fault} className="dye-tag">
-                {FAULT_NAMES[fault] ?? fault}
-              </span>
-            ))}
-          </span>
-        </p>
-      )}
-      {chosenAgent && (
-        <p className="start-about">
-          <code>{chosenAgent.name}</code>: {chosenAgent.description}
-        </p>
+        <div className="start-about">
+          <p>
+            <span className="start-task">
+              {scenarioCopy(chosen.name)?.what ?? chosen.description}
+            </span>{" "}
+            {scenarioCopy(chosen.name)?.why}
+          </p>
+          <p>
+            The assistant is asked: &ldquo;{chosen.task}&rdquo;{" "}
+            <span className="start-faults">
+              {chosen.faults.map((fault) => (
+                <span key={fault} className="dye-tag">
+                  {FAULT_NAMES[fault] ?? fault}
+                </span>
+              ))}
+            </span>
+          </p>
+          <p className="tech-name">
+            Test id <code>{chosen.name}</code>
+            {chosenAgent && (
+              <>
+                , assistant id <code>{chosenAgent.id}</code>.{" "}
+                {chosenAgent.description}
+              </>
+            )}
+          </p>
+        </div>
       )}
       {trials > 1 && (
         <p className="start-about">
-          First the task runs once with no faults, to check the agent can do it at all. Then it runs {trials} times
-          with faults, and you get the share of trials it survived.
+          First a practice round with nothing broken, to check the assistant can
+          do the job at all. Then the real test {trials} times. You get how many
+          of those it got through.
         </p>
       )}
       {problem && (

@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { SiteFooter } from "@/components/SiteFooter";
 import { REPO_URL } from "@/lib/api";
+import { BRAND } from "@/lib/brand";
 
-export const metadata = { title: "Test your own agent | AgentChaos" };
+export const metadata = { title: `Test your own agent | ${BRAND}` };
 
 const INSTALL = `pip install "git+${REPO_URL}"
 agentchaos init --ci`;

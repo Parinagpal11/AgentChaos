@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { REPO_URL } from "@/lib/api";
+import { BRAND } from "@/lib/brand";
 
 const LINKS = [
   { href: "/", label: "Runs", match: (path: string) => path === "/" || /^\/(runs|experiments|compare)/.test(path) },
@@ -15,7 +16,7 @@ export function SiteHeader() {
   return (
     <header className="site-header">
       <Link href="/" className="wordmark">
-        AgentChaos
+        {BRAND}
       </Link>
       <nav aria-label="Main">
         <ul>

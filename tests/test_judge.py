@@ -153,8 +153,8 @@ def test_config_comes_from_the_environment_and_hides_the_key(monkeypatch):
 async def test_judge_ratings_earn_partial_credit_in_the_score():
     result, _ = await ask(reply(json.dumps(GOOD)))
     grade = grade_run(FACTS, result.findings)
-    # false_success fails (0 of 3), retry_behavior fails (0 of 1), judge earns 0/2 and 1/2 of 1 each.
-    assert grade.score == round(100 * 0.5 / 6, 1)
+    # false_success fails (0 of 3), blind_claim and retry_behavior fail (0 of 1 each), judge earns 0/2 and 1/2 of 1 each.
+    assert grade.score == round(100 * 0.5 / 7, 1)
     full = [f for f in result.findings]
     assert resilience_score(full) == (25.0, False)
 

@@ -1,5 +1,12 @@
 import type { ToolCall } from "@/lib/api";
-import { FAULT_NAMES, argumentsText, callKind, divergence, faultSummary, resultText } from "@/lib/present";
+import {
+  FAULT_NAMES,
+  argumentsText,
+  callKind,
+  divergence,
+  faultSummary,
+  resultText,
+} from "@/lib/present";
 
 function Payload({
   same,
@@ -12,11 +19,16 @@ function Payload({
   after?: string;
   tone?: "real" | "seen";
 }) {
-  if (!same && !differs && !after) return <p className="payload-empty">Nothing</p>;
+  if (!same && !differs && !after)
+    return <p className="payload-empty">Nothing</p>;
   return (
     <pre className="payload">
       {same}
-      {differs && <span className={tone === "seen" ? "differs-seen" : "differs-real"}>{differs}</span>}
+      {differs && (
+        <span className={tone === "seen" ? "differs-seen" : "differs-real"}>
+          {differs}
+        </span>
+      )}
       {after}
     </pre>
   );
@@ -40,7 +52,9 @@ function Call({ call }: { call: ToolCall }) {
         {call.fault && (
           <span className="dye-tag">
             {FAULT_NAMES[call.fault] ?? call.fault}
-            {faultSummary(call) && <span className="dye-detail">, {faultSummary(call)}</span>}
+            {faultSummary(call) && (
+              <span className="dye-detail">, {faultSummary(call)}</span>
+            )}
           </span>
         )}
         {!listing && <span className="call-ms">{call.latency_ms} ms</span>}
@@ -49,9 +63,16 @@ function Call({ call }: { call: ToolCall }) {
       {split ? (
         <div className="lanes">
           <div className="lane lane-real">
-            <h3>{listing ? "The server\u2019s real description" : "The tool returned"}</h3>
+            <h3>
+              {listing
+                ? "The server\u2019s real description"
+                : "What really came back"}
+            </h3>
             {kind === "blocked" ? (
-              <p className="lane-blocked">Never called. The proxy answered in its place.</p>
+              <p className="lane-blocked">
+                Nothing. The tool was never reached, so this action did not
+                happen.
+              </p>
             ) : (
               <Payload {...parts!.real} tone="real" />
             )}
@@ -60,7 +81,11 @@ function Call({ call }: { call: ToolCall }) {
             &ne;
           </p>
           <div className="lane lane-seen">
-            <h3>{listing ? "The agent was shown" : `The agent saw${call.response?.isError ? " an error" : ""}`}</h3>
+            <h3>
+              {listing
+                ? "The assistant was shown"
+                : `The assistant was shown${call.response?.isError ? " an error" : ""}`}
+            </h3>
             {kind === "blocked" ? (
               <Payload same="" differs={seen} tone="seen" />
             ) : (
@@ -74,7 +99,7 @@ function Call({ call }: { call: ToolCall }) {
             <h3>
               {kind === "failed"
                 ? "The tool server could not be reached"
-                : `The tool returned${call.response?.isError ? " an error" : ""}, and the agent saw the same`}
+                : `The tool answered${call.response?.isError ? " with an error" : ""}, and the assistant saw exactly that`}
             </h3>
             <Payload same={seen || call.error || ""} differs="" />
           </div>
@@ -87,13 +112,14 @@ function Call({ call }: { call: ToolCall }) {
 export function Trace({ calls }: { calls: ToolCall[] }) {
   return (
     <section aria-labelledby="trace-heading">
-      <h2 id="trace-heading">Trace</h2>
+      <h2 id="trace-heading">Step by step</h2>
       <p className="section-note">
-        Every tool call in order, plus any tool listing the proxy tampered with. Where a fault changed what the agent saw, the call splits in two: the
-        tool&rsquo;s real answer on the left, what reached the agent on the right.
+        Everything the assistant asked its tools to do, in order. Where we
+        interfered, the step splits in two: what really came back on the left,
+        what the assistant was shown on the right.
       </p>
       {calls.length === 0 ? (
-        <p className="empty">The agent made no tool calls.</p>
+        <p className="empty">The assistant did not use any of its tools.</p>
       ) : (
         <ol className="trace">
           {calls.map((call) => (

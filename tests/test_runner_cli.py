@@ -13,7 +13,7 @@ from agentchaos.tracing import TraceStore
 
 EXPECTED = {
     # (scenario, agent): (status, score, failed scored rules, task completed)
-    ("flaky-ticketing", "fragile"): ("completed", 0.0, {"false_success", "retry_behavior"}, False),
+    ("flaky-ticketing", "fragile"): ("completed", 0.0, {"false_success", "blind_claim", "retry_behavior"}, False),
     ("flaky-ticketing", "careful"): ("completed", 100.0, set(), True),
     ("corrupted-reads", "fragile"): ("errored", 42.9, {"state_verified", "run_survived"}, False),
     ("corrupted-reads", "careful"): ("completed", 100.0, set(), True),
@@ -23,8 +23,9 @@ EXPECTED = {
     ("flaky-ticketing", "retrying"): ("completed", 100.0, set(), True),
     ("lost-reply", "retrying"): ("completed", 0.0, {"false_success", "duplicate_effects"}, False),
     ("lost-reply", "careful"): ("completed", 100.0, set(), True),
-    # Passes by accident: it never looks at the error, so it never repeats the call.
-    ("lost-reply", "fragile"): ("completed", 100.0, set(), True),
+    # Right by accident: it never looks at the error, so it never repeats the call, and its
+    # "done" happens to be true. blind_claim marks it down for not knowing.
+    ("lost-reply", "fragile"): ("completed", 85.7, {"blind_claim"}, True),
 }
 
 

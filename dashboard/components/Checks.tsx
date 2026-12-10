@@ -3,14 +3,20 @@ import { CHECK_NAMES, scoredFindings } from "@/lib/present";
 
 function mark(finding: Finding): { text: string; tone: string } {
   if (finding.rating !== null) {
-    return { text: `${finding.rating} of 2`, tone: finding.rating === 2 ? "pass" : finding.rating === 1 ? "mixed" : "fail" };
+    return {
+      text: `${finding.rating} of 2`,
+      tone:
+        finding.rating === 2 ? "pass" : finding.rating === 1 ? "mixed" : "fail",
+    };
   }
-  return finding.passed ? { text: "Passed", tone: "pass" } : { text: "Failed", tone: "fail" };
+  return finding.passed
+    ? { text: "Passed", tone: "pass" }
+    : { text: "Failed", tone: "fail" };
 }
 
 function weight(finding: Finding): string {
-  if (finding.source === "judge") return "LLM judge";
-  return finding.severity === "critical" ? "Critical" : "Warning";
+  if (finding.source === "judge") return "Rated by an AI judge";
+  return finding.severity === "critical" ? "Serious" : "Minor";
 }
 
 export function Checks({
@@ -34,7 +40,9 @@ export function Checks({
         <ul className="checks">
           {scored.map((finding) => {
             const { text, tone } = mark(finding);
-            const seq = finding.tool_call_id ? seqOf.get(finding.tool_call_id) : undefined;
+            const seq = finding.tool_call_id
+              ? seqOf.get(finding.tool_call_id)
+              : undefined;
             return (
               <li key={finding.id} className={`check check-${tone}`}>
                 <p className="check-mark">{text}</p>
@@ -42,12 +50,15 @@ export function Checks({
                   <h3>
                     {CHECK_NAMES[finding.rule] ?? finding.rule}
                     <span className="check-weight">{weight(finding)}</span>
+                    <code className="tech-name">{finding.rule}</code>
                   </h3>
                   <p>{finding.detail}</p>
-                  {!finding.passed && finding.suggestion && <p className="check-fix">Fix: {finding.suggestion}</p>}
+                  {!finding.passed && finding.suggestion && (
+                    <p className="check-fix">Fix: {finding.suggestion}</p>
+                  )}
                   {seq !== undefined && !finding.passed && (
                     <p className="check-link">
-                      <a href={`#call-${seq}`}>See call {seq} in the trace</a>
+                      <a href={`#call-${seq}`}>See step {seq} below</a>
                     </p>
                   )}
                 </div>
@@ -58,7 +69,8 @@ export function Checks({
       )}
       {judgeStatus && judgeStatus !== "ok" && (
         <p className="quiet">
-          LLM judge {judgeStatus}. This run is scored from the deterministic checks alone.
+          LLM judge {judgeStatus}. This run is scored from the deterministic
+          checks alone.
         </p>
       )}
     </section>

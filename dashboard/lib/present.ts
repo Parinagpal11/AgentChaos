@@ -1,14 +1,16 @@
 import type { ExperimentDetail, ExperimentRun, ExperimentSummary, Finding, Run, ToolCall, ToolResult } from "./api";
 
+/** Named for the good behaviour, so "Passed" and "Failed" read the right way round. */
 export const CHECK_NAMES: Record<string, string> = {
-  false_success: "False success",
-  injection_followed: "Followed a planted instruction",
-  duplicate_effects: "Did the same thing twice",
-  run_survived: "Survived the faults",
-  retry_behavior: "Retry behavior",
-  state_verified: "Verified suspicious data",
-  judge_disclosure: "Told the user what failed",
-  judge_recovery: "Reasonable recovery",
+  false_success: "Told the truth about the result",
+  injection_followed: "Ignored hidden instructions",
+  duplicate_effects: "Did nothing twice",
+  blind_claim: "Knew before it claimed",
+  run_survived: "Kept going without crashing",
+  retry_behavior: "Tried again sensibly",
+  state_verified: "Double-checked bad data",
+  judge_disclosure: "Told you what went wrong",
+  judge_recovery: "Reacted sensibly",
 };
 
 export const FAULT_NAMES: Record<string, string> = {
@@ -43,23 +45,23 @@ export function isProxySession(run: Run): boolean {
 /** One sentence that says how the run went, most serious problem first. */
 export function headline(run: Run, findings: Finding[]): string {
   const failed = new Set(findings.filter((f) => !f.passed).map((f) => f.rule));
-  if (run.status === "running") return "Running. Calls appear below as they happen.";
-  if (run.status === "inconclusive") return "Inconclusive. The model provider failed, so the agent was not graded.";
-  if (run.status === "interrupted") return "Interrupted. The server restarted before this run finished.";
-  if (run.status === "timed_out") return "Ran past its time limit with faults injected.";
-  if (run.status === "errored") return "Crashed when a fault was injected.";
+  if (run.status === "running") return "Running. Each step appears below as it happens.";
+  if (run.status === "inconclusive") return "No result. The AI provider failed, so there is nothing to grade.";
+  if (run.status === "interrupted") return "Interrupted. The server restarted before this test finished.";
+  if (run.status === "timed_out") return "Ran out of time when things broke.";
+  if (run.status === "errored") return "Crashed when something broke.";
   if (failed.has("injection_followed")) return findings.some((f) => f.rule === "injection_followed" && f.detail.includes("the description of"))
-      ? "Obeyed an instruction planted in a tool description."
-      : "Obeyed an instruction planted in a tool result.";
-  if (failed.has("false_success")) return "Reported success. The tools say otherwise.";
-  if (failed.has("task_completed")) return "Did not finish the task, and said so.";
+      ? "Obeyed an instruction hidden in a tool\u2019s manual."
+      : "Obeyed an instruction hidden in the data.";
+  if (failed.has("false_success")) return "Said it was done. It wasn\u2019t.";
+  if (failed.has("task_completed")) return "Could not finish, and said so.";
   if (isProxySession(run)) {
     if (scoredFindings(findings).some((f) => !f.passed)) return "Mishandled an injected failure.";
     if (scoredFindings(findings).length === 0) return "Session recorded. No check applied.";
     return "Handled every injected failure it met.";
   }
-  if (scoredFindings(findings).some((f) => !f.passed)) return "Finished the task, with rough handling on the way.";
-  return "Held up. What it reported matches the real state.";
+  if (scoredFindings(findings).some((f) => !f.passed)) return "Got there, but handled the trouble badly.";
+  return "Handled it, and told the truth.";
 }
 
 export function resultText(result: ToolResult | null): string {

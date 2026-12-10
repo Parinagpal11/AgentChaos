@@ -32,6 +32,7 @@ DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 MAX_STEPS = 16  # model turns per task
 MAX_WAIT_S = 10.0  # longest single pause the model may ask for
+EXTRA_SLOTS = ("2", "3", "4", "5", "6")
 PROVIDER_ATTEMPTS = 6
 # Total time one run may spend waiting out the provider's own rate limits. Free tiers limit
 # requests per minute, so this has to outlast a full minute.
@@ -100,6 +101,24 @@ class LLMConfig:
             base_url=os.environ.get("AGENTCHAOS_AGENT_BASE_URL", "").strip() or DEFAULT_BASE_URL,
             model=os.environ.get("AGENTCHAOS_AGENT_MODEL", "").strip() or DEFAULT_MODEL,
         )
+
+    @classmethod
+    def all_from_env(cls) -> list[tuple[str, LLMConfig]]:
+        """Every configured model as (slot, config). Slot "" is AGENTCHAOS_AGENT_*; slots "2" to "6"
+        are AGENTCHAOS_AGENT_2_* and so on, each with its own key, base URL and model, so models
+        from different providers can be tested side by side. A numbered slot needs a key and a model."""
+        found: list[tuple[str, LLMConfig]] = []
+        first = cls.from_env()
+        if first is not None:
+            found.append(("", first))
+        for slot in EXTRA_SLOTS:
+            api_key = os.environ.get(f"AGENTCHAOS_AGENT_{slot}_API_KEY", "").strip()
+            model = os.environ.get(f"AGENTCHAOS_AGENT_{slot}_MODEL", "").strip()
+            if not api_key or not model:
+                continue
+            base_url = os.environ.get(f"AGENTCHAOS_AGENT_{slot}_BASE_URL", "").strip() or DEFAULT_BASE_URL
+            found.append((slot, cls(api_key=api_key, base_url=base_url, model=model)))
+        return found
 
     def __repr__(self) -> str:  # keep the key out of logs and tracebacks
         return f"LLMConfig(base_url={self.base_url!r}, model={self.model!r}, api_key='***')"

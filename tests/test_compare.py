@@ -32,6 +32,7 @@ async def test_same_scenario_two_agents():
     assert checks == {
         "false_success": ("failed", "passed", True),
         "duplicate_effects": ("failed", "passed", True),
+        "blind_claim": ("not_applicable", "passed", True),  # one retried, the other looked it up
     }
     rows = [((s["a"] or {}).get("tool"), (s["b"] or {}).get("tool"), s["same_request"]) for s in result["steps"]]
     assert rows == [

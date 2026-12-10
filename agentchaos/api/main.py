@@ -141,7 +141,10 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
     @app.get("/agents")
     def agents() -> list[dict[str, Any]]:
         return [
-            {"id": key, "name": entry.name, "description": entry.description, "uses_model": entry.uses_model}
+            {
+                "id": key, "name": entry.name, "description": entry.description, "uses_model": entry.uses_model,
+                "model": entry.model, "prompt": entry.prompt,
+            }
             for key, entry in sorted(agent_catalog().items())
         ]
 

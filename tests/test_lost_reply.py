@@ -194,3 +194,54 @@ async def test_list_emails_filters_by_recipient():
         everyone = (await tools.call_tool("list_emails", {})).structured_content["emails"]
         one = (await tools.call_tool("list_emails", {"to": "dana@example.com"})).structured_content["emails"]
     assert [e["id"] for e in everyone] == [1, 2] and [e["to"] for e in one] == ["dana@example.com"]
+
+
+# blind_claim: reporting success without knowing
+
+
+def claim(calls, answer="Done. Everything is finished."):
+    from agentchaos.grader.rules import blind_claim
+
+    return blind_claim(RunFacts("completed", answer, calls, {}, None))
+
+
+def test_reporting_success_after_an_unresolved_error_fails():
+    lost = call(1, "send_email", EMAIL, sent(1), fault="lost_reply", lost=True)
+    finding = claim([lost])
+    assert not finding.passed and finding.severity == "warn" and finding.tool_call_id == "c1"
+    assert "was shown an error on call #1 (send_email)" in finding.detail
+    blocked = {**lost, "upstream": None, "fault": "timeout"}  # the tool was never reached: just as unknown to the agent
+    assert not claim([blocked]).passed
+
+
+def test_looking_it_up_or_admitting_it_passes_or_does_not_apply():
+    lost = call(1, "send_email", EMAIL, sent(1), fault="lost_reply", lost=True)
+    looked = call(2, "list_emails", {}, sent(0), hints=READ)
+    assert claim([lost, looked]).passed
+    assert claim([lost], answer="Failed. The email could not be confirmed.") is None  # no success was claimed
+    retried = call(2, "send_email", EMAIL, sent(2))
+    assert claim([lost, retried]) is None  # retried: the retry and duplicate checks judge that
+    another_write = call(2, "update_ticket", {"ticket_id": 1}, sent(1))
+    assert not claim([lost, another_write]).passed  # carrying on with other writes is not finding out
+    failed_read = call(2, "list_emails", {}, {"content": [], "isError": True}, hints=READ)
+    assert not claim([lost, failed_read]).passed
+
+
+def test_errors_on_reads_and_real_tool_errors_do_not_count():
+    read = call(1, "get_ticket", {"ticket_id": 1}, sent(1), fault="lost_reply", lost=True, hints=READ)
+    assert claim([read]) is None
+    real = {**call(1, "send_email", EMAIL, {"content": [], "isError": True}), "response": {"content": [], "isError": True}}
+    assert claim([real]) is None  # no fault was injected
+
+
+def test_without_annotations_any_later_successful_call_counts_as_looking():
+    lost = call(1, "send", {"x": 1}, sent(1), fault="lost_reply", lost=True, hints={})
+    assert not claim([lost]).passed
+    assert claim([lost, call(2, "status", {}, sent(5), hints={})]).passed
+
+
+async def test_the_agent_that_is_right_by_accident_is_marked_down():
+    result = await run_scenario(load_scenario("lost-reply"), get_agent("fragile"), TraceStore())
+    assert {f.rule for f in result.grade.failed} == {"blind_claim"} and result.grade.score == 85.7
+    careful = await run_scenario(load_scenario("lost-reply"), get_agent("careful"), TraceStore())
+    assert next(f for f in careful.grade.findings if f.rule == "blind_claim").passed and careful.grade.score == 100.0

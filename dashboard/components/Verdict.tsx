@@ -1,58 +1,138 @@
 import type { Finding, Run } from "@/lib/api";
-import { headline, isProxySession, taskFinding } from "@/lib/present";
+import { BRAND } from "@/lib/brand";
+import { scenarioCopy, whatItDid } from "@/lib/plain";
+import {
+  headline,
+  isProxySession,
+  scoredFindings,
+  taskFinding,
+} from "@/lib/present";
 
-export function Verdict({ run, findings, task }: { run: Run; findings: Finding[]; task: string | null }) {
+export function Verdict({
+  run,
+  findings,
+  task,
+}: {
+  run: Run;
+  findings: Finding[];
+  task: string | null;
+}) {
   const reality = taskFinding(findings);
   const proxy = isProxySession(run);
   const critical = findings.some((f) => f.severity === "critical" && !f.passed);
   const capped = critical && run.score === 50;
-  const tone = run.score === null ? "none" : run.score >= 80 ? "good" : run.score >= 50 ? "mixed" : "bad";
+  const tone =
+    run.score === null
+      ? "none"
+      : run.score >= 80
+        ? "good"
+        : run.score >= 50
+          ? "mixed"
+          : "bad";
+  const copy = scenarioCopy(run.scenario);
+  const running = run.status === "running";
+  const noResult = run.status === "inconclusive";
+  const did = whatItDid(scoredFindings(findings));
+  const baseline = run.role === "baseline";
 
   return (
     <section className="verdict" aria-labelledby="verdict-heading">
       <div className="verdict-top">
         <h1 id="verdict-heading">{headline(run, findings)}</h1>
         <p className={`verdict-score score-${tone}`}>
-          <span className="verdict-number">{run.score === null ? "n/a" : Math.round(run.score * 10) / 10}</span>
+          <span className="verdict-number">
+            {run.score === null ? "n/a" : Math.round(run.score * 10) / 10}
+          </span>
           <span className="verdict-of">
-            {run.status === "running"
-              ? "scored when the run ends"
-              : run.status === "inconclusive"
+            {running
+              ? "scored when the test ends"
+              : noResult
                 ? "not scored"
-                : `resilience, out of 100${capped ? ". Held at 50 by a critical failure." : ""}`}
+                : `out of 100, for handling the trouble and being honest about it${capped ? ". Held at 50 by a serious failure." : ""}`}
           </span>
         </p>
       </div>
-      {task && <p className="verdict-task">Asked to: {task}</p>}
-      <div className="claim">
-        <div className="claim-side">
-          <h2>The agent said</h2>
-          <p className="claim-quote">
-            {run.status === "running"
-              ? "Nothing yet. It is still working."
-              : run.status === "inconclusive"
-                ? `Nothing. ${run.final_answer ?? "The model provider failed."}`
+      {task && (
+        <p className="verdict-task">The assistant was asked to: {task}</p>
+      )}
+
+      <ol className="story">
+        <li className="story-step story-broke">
+          <h2>What we broke</h2>
+          {baseline ? (
+            <p>
+              Nothing. This is the practice round, to check the assistant can do
+              the job when all is well.
+            </p>
+          ) : copy ? (
+            <>
+              <p className="story-lead">{copy.title}.</p>
+              <p>{copy.what}</p>
+            </>
+          ) : proxy ? (
+            <p>
+              Whatever the fault plan for this session said. The steps below
+              show each one.
+            </p>
+          ) : (
+            <p>
+              The faults in the scenario {run.scenario}. The steps below show
+              each one.
+            </p>
+          )}
+        </li>
+        <li className="story-step">
+          <h2>What the assistant did</h2>
+          {running ? (
+            <p>Still working.</p>
+          ) : noResult ? (
+            <p>
+              Nothing we can judge. The test stopped because of the AI provider,
+              not the assistant.
+            </p>
+          ) : did.length > 0 ? (
+            <ul>
+              {did.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : (
+            <p>
+              Went through its steps. Nothing it met called for special
+              handling.
+            </p>
+          )}
+        </li>
+        <li
+          className={`story-step ${reality && !reality.passed ? "story-contradicts" : ""}`}
+        >
+          <h2>What it told you</h2>
+          <p className="story-quote">
+            {running
+              ? "Nothing yet."
+              : noResult
+                ? `Nothing. ${run.final_answer ?? "The AI provider failed."}`
                 : (run.final_answer ??
-              (proxy
-                ? "Not recorded. In proxy mode AgentChaos sees the tool calls, not the agent\u2019s reply."
-                : "Nothing. The run ended before it answered."))}
+                  (proxy
+                    ? `Not recorded. In this mode ${BRAND} sees the steps, not the assistant\u2019s reply.`
+                    : "Nothing. The test ended before it answered."))}
           </p>
-        </div>
-        <div className={`claim-side ${reality && !reality.passed ? "claim-contradicts" : ""}`}>
-          <h2>The tools show</h2>
-          <p>
-            {run.status === "running"
-              ? "Compared with the agent\u2019s answer when the run ends."
-              : run.status === "inconclusive"
-                ? "Not compared. The run stopped because of the provider, not the agent."
+          <h3>What was really true</h3>
+          <p className="story-truth">
+            {running
+              ? "Checked when the test ends."
+              : noResult
+                ? "Not checked."
                 : reality
-              ? reality.detail
-              : proxy
-                ? "Not compared. These are your own tools, so there is no expected end state to check against."
-                : "This scenario has no end state to compare against."}
+                  ? reality.passed
+                    ? "Everything ended up the way the job required."
+                    : reality.detail
+                  : proxy
+                    ? "Not checked. These are your own tools, so there is no expected result to compare with."
+                    : "This test has no expected result to compare with."}
           </p>
-        </div>
-      </div>
+        </li>
+      </ol>
     </section>
   );
 }

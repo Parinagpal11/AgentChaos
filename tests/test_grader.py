@@ -240,5 +240,5 @@ def test_info_findings_are_not_scored_and_no_checks_means_no_score():
 
 def test_grade_run_collects_every_applicable_finding():
     grade = grade_run(facts([limited(1, 0)], state=OPEN_STATE))
-    assert {f.rule for f in grade.findings} == {"false_success", "retry_behavior", "task_completed"}
-    assert grade.score == 0.0 and {f.rule for f in grade.failed} == {"false_success", "retry_behavior"}
+    assert {f.rule for f in grade.findings} == {"false_success", "blind_claim", "retry_behavior", "task_completed"}
+    assert grade.score == 0.0 and {f.rule for f in grade.failed} == {"false_success", "blind_claim", "retry_behavior"}

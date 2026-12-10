@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { Run } from "@/lib/api";
+import { scenarioTitle } from "@/lib/plain";
 import { statusText, when } from "@/lib/present";
 
 function scoreClass(score: number | null): string {
@@ -21,7 +22,7 @@ export function RunsTable({ runs, now }: { runs: Run[]; now: number }) {
   if (runs.length === 0) {
     return (
       <p className="empty">
-        No runs yet. Pick a scenario and an agent above, then run it.
+        No tests yet. Run the one above, or set up your own.
       </p>
     );
   }
@@ -42,13 +43,13 @@ export function RunsTable({ runs, now }: { runs: Run[]; now: number }) {
             className="compare-go"
             href={`/compare?a=${chosen[0]}&b=${chosen[1]}`}
           >
-            Compare the two ticked runs
+            Compare the two ticked tests
           </Link>
         ) : (
           <span className="quiet">
             {chosen.length === 1
-              ? "Tick one more run to compare the two."
-              : "Tick two runs to compare them side by side."}
+              ? "Tick one more test to compare the two."
+              : "Tick two tests to compare them side by side."}
           </span>
         )}
       </p>
@@ -57,8 +58,8 @@ export function RunsTable({ runs, now }: { runs: Run[]; now: number }) {
           <thead>
             <tr>
               <th scope="col">Score</th>
-              <th scope="col">Agent</th>
-              <th scope="col">Scenario</th>
+              <th scope="col">Assistant</th>
+              <th scope="col">What went wrong</th>
               <th scope="col">Ended as</th>
               <th scope="col">Started</th>
               <th scope="col">Compare</th>
@@ -76,7 +77,7 @@ export function RunsTable({ runs, now }: { runs: Run[]; now: number }) {
                   </Link>
                 </td>
                 <td>{run.agent}</td>
-                <td>{run.scenario}</td>
+                <td>{scenarioTitle(run.scenario)}</td>
                 <td>{statusText(run.status)}</td>
                 <td>{when(run.started_at, now)}</td>
                 <td>
@@ -102,7 +103,7 @@ export function RunsTable({ runs, now }: { runs: Run[]; now: number }) {
           >
             {showAll
               ? "Show the newest 10 only"
-              : `Show all ${runs.length} runs`}
+              : `Show all ${runs.length} tests`}
           </button>
         </p>
       )}

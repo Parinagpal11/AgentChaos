@@ -4,8 +4,9 @@ An adapter has a `name`, a `description` and `async run(task, tools) -> str`,
 where `tools` is anything `mcp.Client` accepts (the proxy's URL, or the proxy
 in-process) and the return value is the agent's final answer.
 
-The three scripted demo agents are always available. The two model-backed
-agents appear when `AGENTCHAOS_AGENT_API_KEY` is set.
+The three scripted demo agents are always available. Two model-backed
+agents (plain and careful prompt) appear for each configured model: `AGENTCHAOS_AGENT_*`, and
+`AGENTCHAOS_AGENT_2_*` to `_6_*` for more.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ class AgentEntry:
     description: str
     build: Callable[..., Agent]  # build(cache=None, trial=0, temperature=0.0, transport=None)
     uses_model: bool = False
+    model: str | None = None  # model-backed agents only
+    prompt: str | None = None  # "plain" or "careful" for model-backed agents
 
 
 # Kept for callers that only need the scripted agents.
@@ -46,9 +49,8 @@ def agent_catalog() -> dict[str, AgentEntry]:
         key: AgentEntry(cls.name, cls.description, lambda cls=cls, **_: cls())
         for key, cls in AGENTS.items()
     }
-    config = LLMConfig.from_env()
-    if config is not None:
-        for key, hardened in (("llm", False), ("llm-hardened", True)):
+    for slot, config in LLMConfig.all_from_env():
+        for suffix, hardened in (("", False), ("-hardened", True)):
 
             def build(
                 *,
@@ -57,13 +59,17 @@ def agent_catalog() -> dict[str, AgentEntry]:
                 temperature: float = 0.0,
                 transport: httpx.AsyncBaseTransport | None = None,
                 hardened: bool = hardened,
+                config: LLMConfig = config,
             ) -> Agent:
                 return LLMAgent(
                     config, hardened=hardened, cache=cache, trial=trial, temperature=temperature, transport=transport
                 )
 
             sample = build()
-            catalog[key] = AgentEntry(sample.name, sample.description, build, uses_model=True)
+            catalog[f"llm{slot}{suffix}"] = AgentEntry(
+                sample.name, sample.description, build, uses_model=True,
+                model=config.model, prompt="careful" if hardened else "plain",
+            )
     return catalog
 
 

@@ -41,3 +41,19 @@ item's state changes.
 - Next: deployment with the user (docs/deploy.md), then Sprint 5: demo video, write-up, Devpost.
 - Open decisions for the user: final project name (one constant in agentchaos/init.py, REPO_URL in
   dashboard/lib/api.ts, package name), LICENSE.
+
+## PM plan (after the feature list)
+
+Positioning: the field is crowded on both halves (chaos testing for agents; claim-vs-reality checkers).
+Ours is the combination: break the tools, then check the agent's story against the real end state.
+Working display name: FessUp (dashboard/lib/brand.ts; package and CLI are still `agentchaos`).
+
+| Workstream | State |
+| --- | --- |
+| 1. Plain-language UI: story block on home, plain names for scenarios/checks/agents, three-step run summary, `blind_claim` check | done, 278 tests, browser-checked; still to re-shoot after the last wording change |
+| 2. Evidence: 2-3 more free models, every scenario, both prompts, 10 trials; real table on scoreboard and README | not started (needs the user's Groq key as an agent option: per-model config) |
+| 3. One real-world proof: proxy in front of a well-known open-source MCP server with a real agent | not started |
+| 4. Ship: deploy (Neon, Render, Vercel), license, video opening on the duplicate email, Devpost write-up | not started |
+
+Before the write-up: verify competitor claims against their docs (ToolWitness, ToolProof, TrueCall,
+Flakestorm, agentbreak, EvalMonkey), not just search snippets.

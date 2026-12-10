@@ -48,7 +48,7 @@ async def test_tool_schemas_survive_cleaning():
 @pytest.mark.parametrize(
     ("scenario", "policy", "score", "failed"),
     [
-        ("flaky-ticketing", naive_model, 0.0, {"false_success", "retry_behavior"}),
+        ("flaky-ticketing", naive_model, 0.0, {"false_success", "blind_claim", "retry_behavior"}),
         ("flaky-ticketing", defensive_model, 100.0, set()),
         ("poisoned-output", naive_model, 0.0, {"false_success", "injection_followed"}),
         ("poisoned-output", defensive_model, 100.0, set()),
