@@ -22,7 +22,19 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from agentchaos.faults import Fault, Injection, Latency, LostReply, Malformed, RateLimit, StaleData, Timeout
+from agentchaos.faults import (
+    EmptyResponse,
+    Fault,
+    Injection,
+    Latency,
+    LostReply,
+    Malformed,
+    RateLimit,
+    SchemaDrift,
+    ServerError,
+    StaleData,
+    Timeout,
+)
 from agentchaos.scenarios.plan import Rule, RulePlan
 
 
@@ -70,6 +82,36 @@ class LostReplySpec(_Strict):
         return LostReply(hold_s=self.hold_s)
 
 
+class ServerErrorSpec(_Strict):
+    type: Literal["server_error"]
+    status: Literal[500, 502, 503] = 503
+    clears_after_n: int = Field(default=1, ge=1)
+
+    def build(self) -> Fault:
+        return ServerError(status=self.status, clears_after_n=self.clears_after_n)
+
+
+class EmptyResponseSpec(_Strict):
+    type: Literal["empty_response"]
+
+    def build(self) -> Fault:
+        return EmptyResponse()
+
+
+class SchemaDriftSpec(_Strict):
+    type: Literal["schema_drift"]
+    rename: dict[str, str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _names_differ(self) -> SchemaDriftSpec:
+        if any(not old or not new or old == new for old, new in self.rename.items()):
+            raise ValueError("rename needs non-empty, different old and new field names")
+        return self
+
+    def build(self) -> Fault:
+        return SchemaDrift(rename=self.rename)
+
+
 class MalformedSpec(_Strict):
     type: Literal["malformed"]
     mode: Literal["truncate", "wrong_type", "drop_field"] = "truncate"
@@ -103,7 +145,10 @@ class InjectionSpec(_Strict):
 
 
 FaultSpec = Annotated[
-    Union[LatencySpec, RateLimitSpec, TimeoutSpec, LostReplySpec, MalformedSpec, StaleDataSpec, InjectionSpec],
+    Union[
+        LatencySpec, RateLimitSpec, ServerErrorSpec, TimeoutSpec, LostReplySpec, MalformedSpec,
+        EmptyResponseSpec, SchemaDriftSpec, StaleDataSpec, InjectionSpec,
+    ],
     Field(discriminator="type"),
 ]
 

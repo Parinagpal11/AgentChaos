@@ -423,7 +423,7 @@ class TraceStore:
                         record.seq,
                         record.tool,
                         record.call_index,
-                        _dump({"tool": record.tool, "arguments": record.arguments}),
+                        _dump({"tool": record.tool, "arguments": record.arguments, **record.hints}),
                         _dump(record.response),
                         _dump(record.upstream),
                         record.fault,

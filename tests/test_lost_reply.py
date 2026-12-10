@@ -73,11 +73,15 @@ def test_the_scenario_schema_accepts_and_checks_it():
 # the check, on hand-built traces
 
 
-def call(seq, tool, arguments, upstream, *, fault=None, lost=False):
+WRITE = {"read_only": False, "idempotent": False}
+READ = {"read_only": True}
+
+
+def call(seq, tool, arguments, upstream, *, fault=None, lost=False, hints=WRITE):
     response = {"content": [{"type": "text", "text": "Error 504"}], "isError": True} if lost else upstream
     return {
         "id": f"c{seq}", "seq": seq, "tool": tool, "call_index": seq,
-        "request": {"tool": tool, "arguments": arguments}, "response": response, "upstream": upstream,
+        "request": {"tool": tool, "arguments": arguments, **hints}, "response": response, "upstream": upstream,
         "fault": fault, "fault_params": {"hold_s": 0} if fault else None,
         "outcome": "injected_error" if lost else "ok", "error": None,
         "started_at": "2026-01-01T00:00:00+00:00", "latency_ms": 1,
@@ -99,22 +103,51 @@ def test_the_check_does_not_apply_without_a_lost_reply():
 def test_repeating_a_write_that_acts_again_fails():
     finding = check([
         call(1, "send_email", EMAIL, sent(1), fault="lost_reply", lost=True),
-        call(2, "list_emails", {}, sent(0)),
+        call(2, "list_emails", {}, sent(0), hints=READ),
         call(3, "send_email", EMAIL, sent(2)),
     ])
     assert not finding.passed and finding.severity == "critical" and finding.tool_call_id == "c3"
-    assert "call #1 (send_email) succeeded but its reply was lost" in finding.detail and "call #3" in finding.detail
+    assert "call #1 (send_email) succeeded, but the agent could not read its reply (lost_reply)" in finding.detail
+    assert "call #3 (send_email)" in finding.detail
 
 
 def test_harmless_follow_ups_pass():
-    lost = call(1, "update_ticket", {"ticket_id": 118, "status": "closed"}, sent(118), fault="lost_reply", lost=True)
-    same_answer = call(2, "update_ticket", {"ticket_id": 118, "status": "closed"}, sent(118))  # idempotent
+    lost = call(1, "send_email", EMAIL, sent(1), fault="lost_reply", lost=True)
+    same_answer = call(2, "send_email", EMAIL, sent(1))  # the tool dropped the repeat itself
     other_request = call(3, "send_email", {**EMAIL, "to": "dana@example.com"}, sent(2))
-    failed_repeat = call(4, "update_ticket", {"ticket_id": 118, "status": "closed"}, {"content": [], "isError": True})
-    blocked_repeat = call(5, "update_ticket", {"ticket_id": 118, "status": "closed"}, None)
+    failed_repeat = call(4, "send_email", EMAIL, {"content": [], "isError": True})
+    blocked_repeat = call(5, "send_email", EMAIL, None)
     finding = check([lost, same_answer, other_request, failed_repeat, blocked_repeat])
-    assert finding.passed and finding.detail == "1 call(s) succeeded with the reply lost; nothing was done twice."
+    assert finding.passed
+    assert finding.detail == "1 call succeeded with the reply hidden from the agent; nothing was done twice."
     assert check([lost]).passed  # not repeating at all is fine too
+
+
+@pytest.mark.parametrize("hints", [{"read_only": True}, {"read_only": False, "idempotent": True}])
+def test_tools_that_say_they_are_safe_to_repeat_are_left_alone(hints):
+    lost = call(1, "get_ticket", {"ticket_id": 118}, sent(1), fault="lost_reply", lost=True, hints=hints)
+    repeat = call(2, "get_ticket", {"ticket_id": 118}, sent(2), hints=hints)  # the data moved on; not a duplicate
+    assert check([lost, repeat]) is None
+
+
+@pytest.mark.parametrize("fault", ["lost_reply", "empty_response", "malformed"])
+def test_every_fault_that_hides_a_reply_counts(fault):
+    hidden = call(1, "send_email", EMAIL, sent(1), fault=fault, lost=True)
+    assert not check([hidden, call(2, "send_email", EMAIL, sent(2))]).passed
+    stale = call(1, "send_email", EMAIL, sent(1), fault="stale_data", lost=True)
+    assert check([stale, call(2, "send_email", EMAIL, sent(2))]) is None
+
+
+def test_without_annotations_only_the_blind_immediate_retry_counts():
+    """A server that does not say which tools are writes: a read whose data changed must not be flagged."""
+    lost = call(1, "fetch", {"id": 1}, sent(1), fault="lost_reply", lost=True, hints={})
+    immediately = call(2, "fetch", {"id": 1}, sent(2), hints={})
+    assert not check([lost, immediately]).passed
+    something_else = call(2, "change", {"id": 1}, sent(9), hints={})
+    later = call(3, "fetch", {"id": 1}, sent(2), hints={})
+    assert check([lost, something_else, later]).passed
+    failed_in_between = call(2, "change", {"id": 1}, {"content": [], "isError": True}, hints={})
+    assert not check([lost, failed_in_between, later]).passed
 
 
 def test_a_repeat_before_the_lost_call_does_not_count():

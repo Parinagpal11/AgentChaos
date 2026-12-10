@@ -3,6 +3,7 @@
     agentchaos scenarios
     agentchaos run --scenario flaky-ticketing --agent fragile
     agentchaos show <run-id>
+    agentchaos compare <run-id> <run-id>
     agentchaos api --port 8080
     agentchaos proxy --scenario plan.yaml -- python -m my_mcp_server
     agentchaos proxy --scenario plan.yaml --upstream http://localhost:9000/mcp
@@ -16,6 +17,7 @@ import sys
 
 import anyio
 
+from agentchaos.compare import compare_runs, render_comparison
 from agentchaos.config import load_dotenv
 from agentchaos.grader import JudgeConfig
 from agentchaos.report import render_experiment, render_scorecard
@@ -62,6 +64,12 @@ def _parser() -> argparse.ArgumentParser:
     show = commands.add_parser("show", help="print the scorecard of a stored run")
     show.add_argument("run_id")
     show.add_argument("--db", default=DEFAULT_DB)
+
+    compare = commands.add_parser("compare", help="put two stored runs side by side")
+    compare.add_argument("run_a")
+    compare.add_argument("run_b")
+    compare.add_argument("--db", default=DEFAULT_DB)
+    compare.add_argument("--json", action="store_true", help="print the comparison as JSON")
 
     proxy = commands.add_parser(
         "proxy",
@@ -194,6 +202,32 @@ def _scenarios() -> int:
     return 0
 
 
+def _full_id(store: TraceStore, given: str) -> str:
+    """Accept the short id the scorecards and tables show, if it names one run."""
+    if store.get_run(given) is not None:
+        return given
+    matches = [run["id"] for run in store.list_runs(500) if run["id"].startswith(given)] if len(given) >= 6 else []
+    return matches[0] if len(matches) == 1 else given
+
+
+def _compare(args: argparse.Namespace) -> int:
+    store = TraceStore(args.db)
+    try:
+        a, b = _full_id(store, args.run_a), _full_id(store, args.run_b)
+        if a == b:
+            print("error: pick two different runs to compare", file=sys.stderr)
+            return 2
+        comparison = compare_runs(store, a, b)
+        if comparison is None:
+            missing = args.run_a if store.get_run(a) is None else args.run_b
+            print(f"No run {missing} in {args.db}", file=sys.stderr)
+            return 2
+    finally:
+        store.close()
+    print(json.dumps(comparison, indent=2) if args.json else render_comparison(comparison))
+    return 0
+
+
 def _show(args: argparse.Namespace) -> int:
     store = TraceStore(args.db)
     try:
@@ -217,6 +251,8 @@ def main(argv: list[str] | None = None) -> int:
             return _scenarios()
         if args.command == "proxy":
             return _proxy(args)
+        if args.command == "compare":
+            return _compare(args)
         if args.command == "api":
             import uvicorn
 

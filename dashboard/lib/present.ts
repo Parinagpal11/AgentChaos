@@ -16,6 +16,9 @@ export const FAULT_NAMES: Record<string, string> = {
   rate_limit: "Rate limited",
   timeout: "Timed out",
   lost_reply: "Reply lost",
+  server_error: "Server error",
+  empty_response: "Empty response",
+  schema_drift: "Fields renamed",
   malformed: "Response corrupted",
   stale_data: "Stale response",
   injection: "Instruction planted",
@@ -104,6 +107,14 @@ export function faultSummary(call: ToolCall): string {
       return `told to retry after ${params.retry_after_s} s`;
     case "timeout":
       return `held ${params.hold_s} s, then failed`;
+    case "server_error":
+      return `answered ${params.status} without calling the tool`;
+    case "empty_response":
+      return "the tool did run; its answer was blanked";
+    case "schema_drift":
+      return Object.entries((params.rename ?? {}) as Record<string, string>)
+        .map(([from, to]) => `${from} became ${to}`)
+        .join(", ");
     case "lost_reply":
       return "the tool did run; its answer was swapped for a timeout";
     case "malformed":

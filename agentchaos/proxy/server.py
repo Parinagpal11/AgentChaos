@@ -28,7 +28,7 @@ import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from random import Random
 from typing import Any, Literal
@@ -65,6 +65,8 @@ class ToolCallRecord:
     error: str | None  # protocol-level failure reaching upstream
     started_at: datetime
     latency_ms: float  # as the agent experienced it, injected delay included
+    # What the tool's own annotations say, when it has any: {"read_only": bool, "idempotent": bool}.
+    hints: dict[str, bool] = field(default_factory=dict)
 
 
 Observer = Callable[[ToolCallRecord], Awaitable[None]]
@@ -91,6 +93,34 @@ def build_proxy(
     seq = 0
     calls_per_tool: dict[str, int] = defaultdict(int)
     connected = upstream if isinstance(upstream, Client) else None
+    tool_hints: dict[str, dict[str, bool]] | None = None  # filled from the real server on first use
+
+    async def hints_for(client: Client, tool: str) -> dict[str, bool]:
+        """The tool's read-only and idempotent annotations, for the grader. Never fails a call."""
+        nonlocal tool_hints
+        if tool_hints is None:
+            found: dict[str, dict[str, bool]] = {}
+            try:
+                cursor = None
+                while True:
+                    page = await client.list_tools(cursor=cursor)
+                    for listed in page.tools:
+                        notes = listed.annotations
+                        found[listed.name] = {
+                            key: value
+                            for key, value in (
+                                ("read_only", notes.read_only_hint if notes else None),
+                                ("idempotent", notes.idempotent_hint if notes else None),
+                            )
+                            if value is not None
+                        }
+                    cursor = page.next_cursor
+                    if not cursor:
+                        break
+            except Exception:
+                log.warning("Could not read tool annotations from upstream", exc_info=True)
+            tool_hints = found
+        return tool_hints.get(tool, {})
 
     @asynccontextmanager
     async def lifespan(_: Server[Client]) -> AsyncIterator[Client]:
@@ -120,6 +150,7 @@ def build_proxy(
         call = ToolCall(tool=params.name, arguments=params.arguments, call_index=calls_per_tool[params.name])
         fault: Fault | None = plan.fault_for(call.tool, call.call_index) if plan else None
 
+        hints = await hints_for(ctx.lifespan_context, call.tool)
         started_at = datetime.now(timezone.utc)
         started = time.perf_counter()
         response: types.CallToolResult | None = None
@@ -164,6 +195,7 @@ def build_proxy(
                     error=error,
                     started_at=started_at,
                     latency_ms=(time.perf_counter() - started) * 1000,
+                    hints=hints,
                 )
                 try:
                     await observer(record)

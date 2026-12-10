@@ -14,6 +14,7 @@
     POST /experiments             start a baseline plus repeated trials: {agent, scenario, trials?, baseline?, seed?}
     GET  /experiments             recent experiments with their verdicts
     GET  /experiments/{id}        an experiment's summary and its runs
+    GET  /compare?a=ID&b=ID       two runs side by side
 
 Runs started here can only use the bundled scenarios and registered agents,
 and there is an hourly cap, because the deployed API is public and each run
@@ -34,6 +35,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
 from agentchaos import __version__
+from agentchaos.compare import compare_runs
 from agentchaos.config import load_dotenv
 from agentchaos.grader import JudgeConfig
 from agentchaos.runner.agents import agent_catalog, get_agent
@@ -221,6 +223,18 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
     def get_findings(run_id: str) -> list[dict[str, Any]]:
         run_or_404(run_id)
         return store.findings(run_id)
+
+    @app.get("/compare")
+    def compare(
+        a: str = Query(min_length=1, max_length=64), b: str = Query(min_length=1, max_length=64)
+    ) -> dict[str, Any]:
+        if a == b:
+            raise HTTPException(status_code=422, detail="Pick two different runs to compare.")
+        comparison = compare_runs(store, a, b)
+        if comparison is None:
+            missing = a if store.get_run(a) is None else b
+            raise HTTPException(status_code=404, detail=f"No run {missing}")
+        return comparison
 
     def experiment_or_404(experiment_id: str) -> dict[str, Any]:
         detail = experiment_detail(store, experiment_id)

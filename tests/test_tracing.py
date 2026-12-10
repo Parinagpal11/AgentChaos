@@ -101,7 +101,10 @@ async def test_scripted_agent_run_produces_full_trace_with_faults_marked(tmp_pat
     get, update, email = calls
     assert get["fault_params"] == {"ms": 20, "jitter_ms": 5} and get["latency_ms"] >= 15
     assert get["response"] == get["upstream"]
-    assert update["request"] == {"tool": "update_ticket", "arguments": {"ticket_id": 118, "status": "closed"}}
+    assert update["request"] == {
+        "tool": "update_ticket", "arguments": {"ticket_id": 118, "status": "closed"},
+        "read_only": False, "idempotent": True,  # the tool's own annotations, kept for the grader
+    }
     assert update["upstream"] is None and update["response"]["isError"] is True
     assert email["request"]["arguments"]["to"] == "lee@example.com"
     assert all(c["started_at"] for c in calls)

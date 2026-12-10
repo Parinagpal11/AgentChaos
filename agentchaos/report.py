@@ -35,10 +35,10 @@ def render_scorecard(run: dict[str, Any], calls: list[dict[str, Any]], findings:
         note = f"  (capped at {CRITICAL_CAP:g}: a critical check failed)" if capped else ""
         lines.append(f"score     {run['score']:g} / 100{note}")
 
-    lines += ["", f"{'#':>3}  {'tool':<16}{'n':>2}  {'fault':<11}{'outcome':<15}{'ms':>6}  agent saw"]
+    lines += ["", f"{'#':>3}  {'tool':<16}{'n':>2}  {'fault':<16}{'outcome':<15}{'ms':>6}  agent saw"]
     for call in calls:
         lines.append(
-            f"{call['seq']:>3}  {call['tool']:<16}{call['call_index']:>2}  {call['fault'] or '-':<11}"
+            f"{call['seq']:>3}  {call['tool']:<16}{call['call_index']:>2}  {call['fault'] or '-':<16}"
             f"{_outcome(call):<15}{call['latency_ms']:>6}  {_saw(call)}"
         )
     if not calls:

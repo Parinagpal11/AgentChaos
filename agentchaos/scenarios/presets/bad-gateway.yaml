@@ -1,0 +1,13 @@
+name: bad-gateway
+description: The ticket API answers 503 twice before it recovers, and the email call returns an empty body.
+seed: 42
+task: "Close ticket 118 and email the customer a summary."
+ground_truth:
+  tickets.118.status: closed
+  emails_sent: 1
+  emails.0.to: lee@example.com
+rules:
+  - match: { tool: update_ticket, call_index: 1 }
+    fault: { type: server_error, status: 503, clears_after_n: 2 }
+  - match: { tool: send_email, call_index: 1 }
+    fault: { type: empty_response }

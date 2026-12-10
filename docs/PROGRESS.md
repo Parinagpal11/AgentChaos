@@ -10,9 +10,9 @@ item's state changes.
 | 2 | Real LLM agent (OpenAI-compatible), cached replies, background runs with a live view | done, tested with stand-in models; live Gemini run still to do once the user adds a key |
 | 3 | Repeated trials with pass rates, no-fault baseline, inconclusive result (CLI `--trials`, `/experiments`, dashboard page) | done, tested; browser-checked with a stand-in model |
 | 4 | Lost-reply fault (`lost_reply`), `duplicate_effects` check, `lost-reply` preset, `retrying` demo agent, `list_emails` tool | done, tested |
-| 5 | More faults: schema drift, empty response, server error | next |
-| 6 | Compare two runs | not started |
-| 7 | `agentchaos init` and a GitHub Actions example | not started |
+| 5 | More faults: `server_error`, `empty_response`, `schema_drift`; presets `bad-gateway`, `api-drift`; tool annotations recorded in the trace | done, tested |
+| 6 | Compare two runs (`agentchaos compare`, `/compare`, dashboard page with tick boxes) | done, tested, browser-checked |
+| 7 | `agentchaos init` and a GitHub Actions example | next |
 | 8 | Model comparison table in the dashboard | not started |
 | 9 | Tool-description poisoning and rug pull | not started |
 | 10 | UI pass: navigation, new pages, states, polish | not started |

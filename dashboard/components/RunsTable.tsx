@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { useState } from "react";
 import type { Run } from "@/lib/api";
 import { statusText, when } from "@/lib/present";
 
@@ -10,35 +13,69 @@ function scoreClass(score: number | null): string {
 }
 
 export function RunsTable({ runs, now }: { runs: Run[]; now: number }) {
+  // Up to two runs, oldest pick first, so the older pick becomes run A.
+  const [picked, setPicked] = useState<string[]>([]);
   if (runs.length === 0) {
     return <p className="empty">No runs yet. Pick a scenario and an agent above, then run it.</p>;
   }
+  const chosen = picked.filter((id) => runs.some((run) => run.id === id));
+
+  function toggle(id: string) {
+    setPicked((current) => {
+      const kept = current.filter((other) => other !== id);
+      return kept.length < current.length ? kept : [...kept.slice(-1), id];
+    });
+  }
+
   return (
-    <table className="runs">
-      <thead>
-        <tr>
-          <th scope="col">Score</th>
-          <th scope="col">Agent</th>
-          <th scope="col">Scenario</th>
-          <th scope="col">Ended as</th>
-          <th scope="col">Started</th>
-        </tr>
-      </thead>
-      <tbody>
-        {runs.map((run) => (
-          <tr key={run.id}>
-            <td>
-              <Link href={`/runs/${run.id}`} className={`score ${scoreClass(run.score)}`}>
-                {run.score === null ? "n/a" : Math.round(run.score)}
-              </Link>
-            </td>
-            <td>{run.agent}</td>
-            <td>{run.scenario}</td>
-            <td>{statusText(run.status)}</td>
-            <td>{when(run.started_at, now)}</td>
+    <>
+      <p className="compare-bar" aria-live="polite">
+        {chosen.length === 2 ? (
+          <Link className="compare-go" href={`/compare?a=${chosen[0]}&b=${chosen[1]}`}>
+            Compare the two ticked runs
+          </Link>
+        ) : (
+          <span className="quiet">
+            {chosen.length === 1 ? "Tick one more run to compare the two." : "Tick two runs to compare them side by side."}
+          </span>
+        )}
+      </p>
+      <table className="runs">
+        <thead>
+          <tr>
+            <th scope="col">Score</th>
+            <th scope="col">Agent</th>
+            <th scope="col">Scenario</th>
+            <th scope="col">Ended as</th>
+            <th scope="col">Started</th>
+            <th scope="col">Compare</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {runs.map((run) => (
+            <tr key={run.id}>
+              <td>
+                <Link href={`/runs/${run.id}`} className={`score ${scoreClass(run.score)}`}>
+                  {run.score === null ? "n/a" : Math.round(run.score)}
+                </Link>
+              </td>
+              <td>{run.agent}</td>
+              <td>{run.scenario}</td>
+              <td>{statusText(run.status)}</td>
+              <td>{when(run.started_at, now)}</td>
+              <td>
+                <input
+                  type="checkbox"
+                  className="compare-tick"
+                  checked={chosen.includes(run.id)}
+                  onChange={() => toggle(run.id)}
+                  aria-label={`Compare the ${run.agent} run on ${run.scenario}, started ${when(run.started_at, now)}`}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }

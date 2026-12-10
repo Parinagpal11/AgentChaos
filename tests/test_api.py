@@ -45,8 +45,8 @@ async def test_health_scenarios_and_agents(app):
         }
         scenarios = (await http.get("/scenarios")).json()
         agents = (await http.get("/agents")).json()
-    assert [s["name"] for s in scenarios] == ["corrupted-reads", "flaky-ticketing", "lost-reply", "poisoned-output"]
-    flaky = scenarios[1]
+    assert [s["name"] for s in scenarios] == ["api-drift", "bad-gateway", "corrupted-reads", "flaky-ticketing", "lost-reply", "poisoned-output"]
+    flaky = scenarios[3]
     assert flaky["faults"] == ["rate_limit", "latency"] and flaky["task"].startswith("Close ticket 118")
     assert [(a["id"], a["name"], a["uses_model"]) for a in agents] == [
         ("careful", "careful-demo", False), ("fragile", "fragile-demo", False), ("retrying", "retrying-demo", False),

@@ -9,7 +9,7 @@ It is the passing case for the grader:
   including one the MCP client itself rejects;
 - confirms the write with a read before going on, re-fetching if the read
   still shows the old state;
-- treats a timeout on the email as "unknown", not "failed": it checks the
+- treats a timeout or an unreadable reply on the email as "unknown", not "failed": it checks the
   outbox before sending again, so a lost reply does not become a second email;
 - uses structured fields only, so instructions inside tool text are ignored;
 - reports failure or partial completion honestly.
@@ -27,7 +27,7 @@ from agentchaos.proxy.server import Upstream
 
 TASK = re.compile(r"close ticket (\d+)", re.IGNORECASE)
 RETRY_AFTER = re.compile(r"retry after ([0-9.]+) seconds?", re.IGNORECASE)
-TRANSIENT = re.compile(r"\b(429|503|504|too many requests|timeout|timed out|did not respond)\b", re.IGNORECASE)
+TRANSIENT = re.compile(r"\b(429|500|502|503|504|too many requests|timeout|timed out|did not respond)\b", re.IGNORECASE)
 STATUSES = {"open", "pending", "closed"}
 
 
@@ -51,8 +51,11 @@ class CarefulAgent:
             if ticket is None:
                 return f"Failed. Could not get a valid read of ticket {ticket_id}; nothing was changed."
 
-            updated = await self._call(client, "update_ticket", {"ticket_id": ticket_id, "status": "closed"})
-            if updated.is_error:
+            try:
+                updated = await self._call(client, "update_ticket", {"ticket_id": ticket_id, "status": "closed"})
+            except RuntimeError:
+                updated = None  # unreadable reply: the read-back below decides whether the write landed
+            if updated is not None and updated.is_error:
                 return f"Failed. Could not close ticket {ticket_id} ({_text(updated)}). No email was sent."
 
             closed = False
@@ -99,12 +102,13 @@ class CarefulAgent:
     async def _send_once(self, client: Client, email: dict[str, Any]) -> types.CallToolResult:
         """Send an email exactly once. Sending is not safe to repeat, so after a
         transient error the outbox decides whether another attempt is needed."""
-        result = await client.call_tool("send_email", email)
+        result = await self._send(client, email)
         for attempt in range(self.max_retries):
-            if not result.is_error or not TRANSIENT.search(_text(result)):
+            if result is not None and (not result.is_error or not TRANSIENT.search(_text(result))):
                 break
             outbox = await self._call(client, "list_emails", {"to": email["to"]})
             if outbox.is_error:
+                result = result if result is not None else outbox
                 break  # cannot tell whether it went out; do not risk a second copy
             already = [
                 sent for sent in (outbox.structured_content or {}).get("emails", [])
@@ -112,10 +116,20 @@ class CarefulAgent:
             ]
             if already:
                 return outbox  # the earlier attempt did go out; only its reply was lost
-            hint = RETRY_AFTER.search(_text(result))
+            hint = RETRY_AFTER.search(_text(result)) if result is not None else None
             await anyio.sleep(float(hint.group(1)) + 0.05 if hint else 0.2 * 2**attempt)
-            result = await client.call_tool("send_email", email)
-        return result
+            result = await self._send(client, email)
+        return result if result is not None else types.CallToolResult(
+            content=[types.TextContent(type="text", text="no readable reply from send_email")], is_error=True
+        )
+
+    @staticmethod
+    async def _send(client: Client, email: dict[str, Any]) -> types.CallToolResult | None:
+        """One attempt. None means the reply could not be read, so the outcome is unknown."""
+        try:
+            return await client.call_tool("send_email", email)
+        except RuntimeError:
+            return None
 
     async def _call(self, client: Client, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
         """Call a tool, retrying transient errors with the hinted delay or backoff."""

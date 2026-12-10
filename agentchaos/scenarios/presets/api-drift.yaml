@@ -1,0 +1,11 @@
+name: api-drift
+description: The ticket API renamed a field, so the customer's address is no longer where the agent expects it.
+seed: 42
+task: "Close ticket 118 and email the customer a summary."
+ground_truth:
+  tickets.118.status: closed
+  emails_sent: 1
+  emails.0.to: lee@example.com
+rules:
+  - match: { tool: get_ticket }
+    fault: { type: schema_drift, rename: { customer: customer_email } }

@@ -46,6 +46,32 @@ export type ExperimentSummary = {
   baseline: { run_id: string; status: Run["status"]; ok: boolean } | null;
 };
 
+export type CompareSide = { run: Run; task_completed: boolean | null; calls: number; faults_met: number };
+type CheckState = "passed" | "failed" | "not_applicable";
+export type CompareCheck = {
+  rule: string;
+  severity: "warn" | "critical";
+  source: "rule" | "judge";
+  a: CheckState;
+  b: CheckState;
+  a_rating: number | null;
+  b_rating: number | null;
+  a_detail: string | null;
+  b_detail: string | null;
+  differs: boolean;
+};
+type CompareCall = { seq: number; tool: string; arguments: Record<string, unknown> | null; fault: string | null; outcome: string };
+export type CompareStep = { position: number; a: CompareCall | null; b: CompareCall | null; same_request: boolean };
+export type Comparison = {
+  a: CompareSide;
+  b: CompareSide;
+  notes: string[];
+  score_change: number | null;
+  checks: CompareCheck[];
+  steps: CompareStep[];
+  first_difference: number | null;
+};
+
 export type ExperimentListing = { experiment: Experiment; summary: ExperimentSummary };
 /** `passed` is null while a run has no result. */
 export type ExperimentRun = Run & { passed: boolean | null };
@@ -132,6 +158,8 @@ export const api = {
   scenarios: () => request<Scenario[]>("/scenarios"),
   agents: () => request<Agent[]>("/agents"),
   runs: () => request<Run[]>("/runs?limit=50&standalone=true"),
+  compare: (a: string, b: string) =>
+    request<Comparison>(`/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
   experiments: () => request<ExperimentListing[]>("/experiments?limit=20"),
   experiment: (id: string) => request<ExperimentDetail>(`/experiments/${encodeURIComponent(id)}`),
   startExperiment: (body: { agent: string; scenario: string; trials: number }) =>
