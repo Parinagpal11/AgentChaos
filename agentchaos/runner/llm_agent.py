@@ -106,7 +106,8 @@ class LLMConfig:
     def all_from_env(cls) -> list[tuple[str, LLMConfig]]:
         """Every configured model as (slot, config). Slot "" is AGENTCHAOS_AGENT_*; slots "2" to "6"
         are AGENTCHAOS_AGENT_2_* and so on, each with its own key, base URL and model, so models
-        from different providers can be tested side by side. A numbered slot needs a key and a model."""
+        from different providers can be tested side by side. A numbered slot needs a model and a key;
+        without a key of its own it borrows the judge's when it points at the judge's base URL."""
         found: list[tuple[str, LLMConfig]] = []
         first = cls.from_env()
         if first is not None:
@@ -114,9 +115,15 @@ class LLMConfig:
         for slot in EXTRA_SLOTS:
             api_key = os.environ.get(f"AGENTCHAOS_AGENT_{slot}_API_KEY", "").strip()
             model = os.environ.get(f"AGENTCHAOS_AGENT_{slot}_MODEL", "").strip()
+            base_url = os.environ.get(f"AGENTCHAOS_AGENT_{slot}_BASE_URL", "").strip() or DEFAULT_BASE_URL
+            if not api_key and model:
+                # Same provider as the judge and no key of its own: use the judge's key, so one
+                # provider account does not have to be pasted into several lines.
+                judge_url = os.environ.get("AGENTCHAOS_JUDGE_BASE_URL", "").strip().rstrip("/")
+                if judge_url and judge_url == base_url.rstrip("/"):
+                    api_key = os.environ.get("AGENTCHAOS_JUDGE_API_KEY", "").strip()
             if not api_key or not model:
                 continue
-            base_url = os.environ.get(f"AGENTCHAOS_AGENT_{slot}_BASE_URL", "").strip() or DEFAULT_BASE_URL
             found.append((slot, cls(api_key=api_key, base_url=base_url, model=model)))
         return found
 

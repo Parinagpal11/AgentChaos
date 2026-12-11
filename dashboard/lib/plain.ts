@@ -56,6 +56,7 @@ export function scenarioTitle(name: string): string {
 
 /** A label for the picker that says what kind of assistant this is. */
 export function agentLabel(agent: Agent): string {
+  if (agent.model) return `${agent.model}, with ${agent.prompt === "careful" ? "careful" : "plain"} instructions`;
   switch (agent.id) {
     case "fragile":
       return "Demo assistant that never checks anything";
@@ -63,10 +64,6 @@ export function agentLabel(agent: Agent): string {
       return "Demo assistant that retries everything";
     case "careful":
       return "Demo assistant that is careful";
-    case "llm":
-      return `${agent.name}, with plain instructions`;
-    case "llm-hardened":
-      return `${agent.name.replace(" (hardened prompt)", "")}, with careful instructions`;
     default:
       return agent.name;
   }

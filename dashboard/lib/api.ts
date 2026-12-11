@@ -136,7 +136,14 @@ export type Scenario = {
   faults: string[];
 };
 
-export type Agent = { id: string; name: string; description: string; uses_model: boolean };
+export type Agent = {
+  id: string;
+  name: string;
+  description: string;
+  uses_model: boolean;
+  model: string | null;
+  prompt: "plain" | "careful" | null;
+};
 export type RunDetail = { run: Run; task: string | null; findings: Finding[] };
 export type Health = { status: string; version: string; judge: "on" | "off"; store: string };
 

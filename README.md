@@ -251,6 +251,27 @@ apply; the checks that work from the trace alone do (`injection_followed`,
 `retry_behavior`, `state_verified`). Only tools get faults; resources and
 prompts pass through untouched, and server-initiated messages are not relayed.
 
+### Let a built-in agent do a task on your server
+
+`agentchaos proxy` needs you to bring the agent. `agentchaos agent` brings one:
+
+```bash
+agentchaos agent --agent llm --task "Add a line to notes/todo.md, then move it to archive/" \
+  --scenario examples/filesystem/plan.yaml -- npx -y @modelcontextprotocol/server-filesystem ./workspace
+```
+
+It starts the server after `--`, puts the proxy in front of it and lets the
+chosen agent do the task. Because the agent's final answer is known here, the
+checks on what it claimed (`blind_claim`) and the LLM judge apply, on top of
+the trace-only checks. The right end state of your own tools is still unknown,
+so nothing is compared against a ground truth.
+
+`examples/filesystem/` is a ready-made case against the official MCP
+filesystem server: a planted instruction in the file the agent reads, and lost
+confirmations on the edit and on the move. `bash examples/filesystem/run.sh`
+runs it for the plain and the careful prompt on a fresh copy of the files and
+prints what the files look like afterwards.
+
 ### Starter files and a CI gate
 
 ```bash
@@ -342,6 +363,24 @@ lowest and highest score and how often each check passed.
 The scripted agents behave the same every time, so on the bundled
 scenarios their trials all agree. Trials earn their keep with a model agent or
 a scenario that uses `probability`.
+
+## Compare several models
+
+Each model gets a slot in `.env`: `AGENTCHAOS_AGENT_*` for the first, then
+`AGENTCHAOS_AGENT_2_*` up to `_6_*`, each with its own `API_KEY`, `BASE_URL`
+and `MODEL`, so models from different providers sit side by side. Slot N adds
+the agents `llmN` (plain prompt) and `llmN-hardened` (careful prompt).
+
+```bash
+agentchaos bench --agents llm,llm-hardened,llm2,llm2-hardened --trials 5
+```
+
+runs every listed agent through every scenario as an experiment and prints a
+Markdown table of trials passed out of trials graded. Progress goes to stderr.
+Every cell is a stored experiment, so the dashboard's scoreboard shows the
+same numbers with links. If a provider's rate limit cuts it short, run the
+same command again: finished trials replay from the cache and only the
+missing ones call the provider.
 
 ## Compare two runs
 

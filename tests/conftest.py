@@ -15,3 +15,6 @@ def no_live_judge(monkeypatch):
     """
     monkeypatch.setenv("AGENTCHAOS_JUDGE_API_KEY", "")
     monkeypatch.setenv("AGENTCHAOS_AGENT_API_KEY", "")
+    for slot in ("2", "3", "4", "5", "6"):
+        for part in ("API_KEY", "BASE_URL", "MODEL"):
+            monkeypatch.setenv(f"AGENTCHAOS_AGENT_{slot}_{part}", "")

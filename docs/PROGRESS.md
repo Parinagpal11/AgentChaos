@@ -50,9 +50,9 @@ Working display name: FessUp (dashboard/lib/brand.ts; package and CLI are still 
 
 | Workstream | State |
 | --- | --- |
-| 1. Plain-language UI: story block on home, plain names for scenarios/checks/agents, three-step run summary, `blind_claim` check | done, 278 tests, browser-checked; still to re-shoot after the last wording change |
-| 2. Evidence: 2-3 more free models, every scenario, both prompts, 10 trials; real table on scoreboard and README | not started (needs the user's Groq key as an agent option: per-model config) |
-| 3. One real-world proof: proxy in front of a well-known open-source MCP server with a real agent | not started |
+| 1. Plain-language UI: story block on home, plain names for scenarios/checks/agents, three-step run summary, `blind_claim` check | done, browser-checked after the final wording |
+| 2. Evidence: more free models, every scenario, both prompts; real table on scoreboard and README | tooling done and tested (model slots 2-6, `agentchaos bench`); waiting on the user to add Groq slots to .env and run the bench |
+| 3. One real-world proof: proxy in front of a well-known open-source MCP server with a real agent | tooling done and tested: `agentchaos agent`, `examples/filesystem/` (official filesystem server; plumbing verified in the sandbox with a stand-in model). Waiting on the user to run `bash examples/filesystem/run.sh` with real models |
 | 4. Ship: deploy (Neon, Render, Vercel), license, video opening on the duplicate email, Devpost write-up | not started |
 
 Before the write-up: verify competitor claims against their docs (ToolWitness, ToolProof, TrueCall,

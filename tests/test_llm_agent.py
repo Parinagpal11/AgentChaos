@@ -213,3 +213,37 @@ async def test_the_api_runs_a_model_agent_end_to_end_over_http(monkeypatch):
     assert set(seen_keys) == {"Bearer local-key"}
     calls_for_first_run = len(seen_keys)
     assert again["run"]["score"] == 100.0 and len(seen_keys) == calls_for_first_run  # the repeat was a replay
+
+
+def test_more_models_can_be_configured_in_numbered_slots(monkeypatch):
+    monkeypatch.setenv("AGENTCHAOS_AGENT_API_KEY", "k1")
+    monkeypatch.setenv("AGENTCHAOS_AGENT_MODEL", "model-a")
+    monkeypatch.setenv("AGENTCHAOS_AGENT_2_API_KEY", "k2")
+    monkeypatch.setenv("AGENTCHAOS_AGENT_2_BASE_URL", "https://other.test/v1")
+    monkeypatch.setenv("AGENTCHAOS_AGENT_2_MODEL", "model-b")
+    monkeypatch.setenv("AGENTCHAOS_AGENT_3_API_KEY", "k3")  # no model: an incomplete slot is ignored
+    monkeypatch.setenv("AGENTCHAOS_AGENT_4_MODEL", "model-d")  # no key
+    catalog = agent_catalog()
+    assert sorted(k for k in catalog if k.startswith("llm")) == ["llm", "llm-hardened", "llm2", "llm2-hardened"]
+    assert (catalog["llm2"].name, catalog["llm2"].model, catalog["llm2"].prompt) == ("model-b", "model-b", "plain")
+    assert catalog["llm2-hardened"].prompt == "careful" and catalog["careful"].model is None
+    second = get_agent("llm2-hardened")
+    assert second.config.base_url == "https://other.test/v1" and second.config.api_key == "k2" and second.hardened
+    assert get_agent("llm").config.api_key == "k1" and get_agent("llm").config.model == "model-a"
+    assert "k2" not in repr(second.config)
+
+    monkeypatch.setenv("AGENTCHAOS_AGENT_API_KEY", "")  # a numbered slot works without the first one
+    assert sorted(k for k in agent_catalog() if k.startswith("llm")) == ["llm2", "llm2-hardened"]
+
+
+def test_a_slot_on_the_judges_provider_can_borrow_the_judges_key(monkeypatch):
+    monkeypatch.setenv("AGENTCHAOS_JUDGE_API_KEY", "judge-key")
+    monkeypatch.setenv("AGENTCHAOS_JUDGE_BASE_URL", "https://api.groq.test/openai/v1")
+    monkeypatch.setenv("AGENTCHAOS_AGENT_2_BASE_URL", "https://api.groq.test/openai/v1/")
+    monkeypatch.setenv("AGENTCHAOS_AGENT_2_MODEL", "model-b")
+    monkeypatch.setenv("AGENTCHAOS_AGENT_3_BASE_URL", "https://elsewhere.test/v1")  # another provider: no borrowing
+    monkeypatch.setenv("AGENTCHAOS_AGENT_3_MODEL", "model-c")
+    assert sorted(k for k in agent_catalog() if k.startswith("llm")) == ["llm2", "llm2-hardened"]
+    assert get_agent("llm2").config.api_key == "judge-key"
+    monkeypatch.setenv("AGENTCHAOS_AGENT_2_API_KEY", "own-key")
+    assert get_agent("llm2").config.api_key == "own-key"

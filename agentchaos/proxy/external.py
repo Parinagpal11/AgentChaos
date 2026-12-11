@@ -25,8 +25,9 @@ from mcp import Client, StdioServerParameters
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from agentchaos.grader import Grade, RunFacts, grade_run
+from agentchaos.grader import Grade, JudgeConfig, RunFacts, grade_run, judge_run
 from agentchaos.proxy.server import Upstream, build_proxy
+from agentchaos.runner.agents import Agent
 from agentchaos.scenarios.schema import Scenario
 from agentchaos.tracing import TraceStore, TraceWriter
 
@@ -38,6 +39,13 @@ class Session:
     server: Server[Client]
     run_id: str
     grade: Grade | None = None  # set when the session ends
+    # Filled in by a caller that also drives the agent (see `run_agent_on_server`), so the session
+    # can be graded on what the agent said. Left alone, the session is graded on the trace only.
+    status: str = "completed"
+    final_answer: str | None = None
+    task: str | None = None
+    judge: JudgeConfig | None = None
+    judge_status: str = JUDGE_NOTE
 
 
 @asynccontextmanager
@@ -65,23 +73,73 @@ async def proxy_session(
             # client closing the pipe), and the run must still be closed out.
             with anyio.CancelScope(shield=True):
                 await writer.flush()
-                session.grade = grade_run(
-                    RunFacts(
-                        status="completed",
-                        final_answer=None,
+                if session.status == "inconclusive":
+                    # The model provider failed: nothing about the agent can be graded.
+                    store.complete_run(
+                        run_id, status="inconclusive", final_answer=session.final_answer, score=None,
+                        findings=[], judge_status="skipped: the run was inconclusive",
+                    )
+                else:
+                    facts = RunFacts(
+                        status=session.status,
+                        final_answer=session.final_answer,
                         calls=store.tool_calls(run_id),
-                        ground_truth={},  # no end state to compare against in proxy mode
+                        ground_truth={},  # these are someone's own tools: no expected end state
                         end_state=None,
                     )
-                )
-                store.complete_run(
-                    run_id,
-                    status="completed",
-                    final_answer=None,
-                    score=session.grade.score,
-                    findings=session.grade.findings,
-                    judge_status=JUDGE_NOTE,
-                )
+                    judged = None
+                    if session.final_answer is not None and session.task is not None:
+                        judged = await judge_run(facts, session.task, session.judge)
+                        session.judge_status = judged.label
+                    session.grade = grade_run(facts, judged.findings if judged else None)
+                    store.complete_run(
+                        run_id,
+                        status=session.status,
+                        final_answer=session.final_answer,
+                        score=session.grade.score,
+                        findings=session.grade.findings,
+                        judge_status=session.judge_status,
+                    )
+
+
+async def run_agent_on_server(
+    command: list[str],
+    task: str,
+    agent: Agent,
+    store: TraceStore,
+    *,
+    scenario: Scenario | None = None,
+    seed: int | None = None,
+    judge: JudgeConfig | None = None,
+    time_limit_s: float = 300.0,
+) -> Session:
+    """Start `command` as a real MCP server, put the proxy in front of it, and let `agent` do `task`.
+
+    Unlike plain proxy mode the agent's final answer is known here, so the
+    checks on what it claimed and the LLM judge apply. What is still unknown
+    is the right end state of someone else's tools, so nothing is compared
+    against a ground truth.
+    """
+    from agentchaos.runner.llm_agent import ProviderError
+
+    upstream = StdioServerParameters(command=command[0], args=command[1:])
+    async with proxy_session(upstream, store, scenario=scenario, seed=seed, label=agent.name) as session:
+        session.task, session.judge = task, judge
+        limit_s = max(time_limit_s, getattr(agent, "min_timeout_s", 0.0))
+        try:
+            with anyio.move_on_after(limit_s) as limit:
+                session.final_answer = await agent.run(task, session.server)
+            if limit.cancelled_caught:
+                session.status, session.final_answer = "timed_out", None
+        except Exception as exc:
+            inner = exc
+            while getattr(inner, "exceptions", None) and len(inner.exceptions) == 1:
+                inner = inner.exceptions[0]
+            if isinstance(inner, ProviderError):
+                session.status, session.final_answer = "inconclusive", str(inner)
+            else:
+                session.status, session.final_answer = "errored", f"{type(inner).__name__}: {inner}"
+    return session
 
 
 async def run_stdio(

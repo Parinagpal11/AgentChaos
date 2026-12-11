@@ -5,6 +5,8 @@
     agentchaos show <run-id>            (or: show latest --fail-under 80)
     agentchaos init --ci                starter fault plan and CI workflow for your own agent
     agentchaos compare <run-id> <run-id>
+    agentchaos bench --agents llm,llm-hardened --trials 5
+    agentchaos agent --task "..." --scenario plan.yaml -- npx -y @modelcontextprotocol/server-filesystem ./sandbox
     agentchaos api --port 8080
     agentchaos proxy --scenario plan.yaml -- python -m my_mcp_server
     agentchaos proxy --scenario plan.yaml --upstream http://localhost:9000/mcp
@@ -74,6 +76,19 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--ci", action="store_true", help="also write .github/workflows/agentchaos.yml")
     init.add_argument("--force", action="store_true", help="overwrite files that already exist")
 
+    bench = commands.add_parser(
+        "bench",
+        help="run several agents through several scenarios and print a pass-rate table",
+        description="Every agent against every scenario, each as an experiment (baseline plus trials). "
+        "Prints a Markdown table. Safe to run again after a rate limit: finished trials replay from the cache.",
+    )
+    bench.add_argument("-a", "--agents", required=True, help="comma-separated agent ids, e.g. llm,llm-hardened,llm2")
+    bench.add_argument("-s", "--scenarios", default="all", help="comma-separated preset names, or 'all' (default)")
+    bench.add_argument("--trials", type=int, default=5, help=f"trials per cell, 1 to {MAX_TRIALS} (default 5)")
+    bench.add_argument("--db", default=DEFAULT_DB)
+    bench.add_argument("--no-judge", action="store_true", help="skip the LLM judge (it does not affect pass/fail)")
+    bench.add_argument("--json", action="store_true", help="print the rows as JSON instead of a table")
+
     compare = commands.add_parser("compare", help="put two stored runs side by side")
     compare.add_argument("run_a")
     compare.add_argument("run_b")
@@ -99,6 +114,22 @@ def _parser() -> argparse.ArgumentParser:
         metavar="-- COMMAND ...",
         help="the real server's launch command (stdio mode)",
     )
+
+    agent = commands.add_parser(
+        "agent",
+        help="let one of the built-in agents do a task on your own MCP server, with faults injected",
+        description="Start your MCP server (the command after --), put the chaos proxy in front of it, and let "
+        "an agent do the task. Because the agent's final answer is known, the checks on what it claimed and "
+        "the LLM judge apply, unlike plain 'agentchaos proxy'.",
+    )
+    agent.add_argument("-t", "--task", required=True, help="what to ask the agent to do, in plain words")
+    agent.add_argument("-a", "--agent", default="llm", help="agent id (default llm; see 'agentchaos run --help')")
+    agent.add_argument("-s", "--scenario", help="fault plan: preset name or YAML file; omit to run with no faults")
+    agent.add_argument("--seed", type=int, help="override the scenario's seed")
+    agent.add_argument("--db", default=DEFAULT_DB)
+    agent.add_argument("--no-judge", action="store_true")
+    agent.add_argument("--fail-under", type=float, metavar="SCORE", help="exit 1 if the score is below SCORE")
+    agent.add_argument("server_command", nargs=argparse.REMAINDER, metavar="-- COMMAND ...", help="the server's launch command")
 
     api = commands.add_parser("api", help="serve the HTTP API for the dashboard")
     api.add_argument("--host", default="127.0.0.1")
@@ -203,6 +234,30 @@ def _proxy(args: argparse.Namespace) -> int:
     return 0
 
 
+def _agent(args: argparse.Namespace) -> int:
+    from agentchaos.proxy.external import run_agent_on_server
+
+    command = args.server_command[1:] if args.server_command[:1] == ["--"] else args.server_command
+    if not command:
+        print("error: give the MCP server's launch command after --", file=sys.stderr)
+        return 2
+    scenario = load_scenario(args.scenario) if args.scenario else None
+    store = TraceStore(args.db)
+    judge = None if args.no_judge else JudgeConfig.from_env()
+    try:
+        agent = get_agent(args.agent, cache=store)
+        session = anyio.run(
+            lambda: run_agent_on_server(command, args.task, agent, store, scenario=scenario, seed=args.seed, judge=judge)
+        )
+        run = store.get_run(session.run_id)
+        print(render_scorecard(run, store.tool_calls(session.run_id), store.findings(session.run_id)))
+    finally:
+        store.close()
+    if args.fail_under is not None and (run["score"] is None or run["score"] < args.fail_under):
+        return 1
+    return 0
+
+
 def _scenarios() -> int:
     for name in preset_names():
         scenario = load_scenario(name)
@@ -210,6 +265,35 @@ def _scenarios() -> int:
         kinds += ["rug_pull" if fault.after_calls else "tool_poisoning" for fault in scenario.tool_faults]
         faults = ", ".join(dict.fromkeys(kinds)) or "no faults"
         print(f"{name:<18}{faults:<34}{scenario.description or ''}")
+    return 0
+
+
+def _bench(args: argparse.Namespace) -> int:
+    from agentchaos.runner.bench import render_bench, run_bench
+
+    if not 1 <= args.trials <= MAX_TRIALS:
+        print(f"error: --trials must be between 1 and {MAX_TRIALS}", file=sys.stderr)
+        return 2
+    agents = [a.strip() for a in args.agents.split(",") if a.strip()]
+    runnable = [name for name in preset_names() if load_scenario(name).task]
+    scenarios = runnable if args.scenarios == "all" else [s.strip() for s in args.scenarios.split(",") if s.strip()]
+    for name in scenarios:
+        if load_scenario(name).task is None:
+            raise ScenarioError(f"Scenario {name!r} has no task, so it cannot be benchmarked.")
+    for agent in agents:
+        get_agent(agent)  # fail on an unknown agent before anything runs
+    store = TraceStore(args.db)
+    judge = None if args.no_judge else JudgeConfig.from_env()
+    try:
+        rows = anyio.run(
+            lambda: run_bench(
+                agents, scenarios, store, trials=args.trials, judge=judge,
+                progress=lambda line: print(line, file=sys.stderr, flush=True),
+            )
+        )
+    finally:
+        store.close()
+    print(json.dumps(rows, indent=2) if args.json else render_bench(rows, args.trials))
     return 0
 
 
@@ -298,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
             return _proxy(args)
         if args.command == "compare":
             return _compare(args)
+        if args.command == "bench":
+            return _bench(args)
+        if args.command == "agent":
+            return _agent(args)
         if args.command == "init":
             return _init(args)
         if args.command == "api":
