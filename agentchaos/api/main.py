@@ -41,7 +41,7 @@ from agentchaos.config import load_dotenv
 from agentchaos.grader import JudgeConfig
 from agentchaos.runner.agents import agent_catalog, get_agent
 from agentchaos.runner.experiment import MAX_TRIALS, experiment_detail, run_experiment
-from agentchaos.runner.run import run_scenario
+from agentchaos.runner.run import agent_label, run_scenario
 from agentchaos.scenarios.loader import load_scenario, preset_names
 from agentchaos.scoreboard import scoreboard
 from agentchaos.tracing import TraceStore
@@ -63,6 +63,7 @@ class RunRequest(BaseModel):
     agent: str
     scenario: str
     seed: int | None = Field(default=None, ge=0, le=2**31 - 1)
+    guard: bool = False  # single runs only: put the guard between the faults and the tools
 
 
 class ExperimentRequest(RunRequest):
@@ -80,7 +81,10 @@ def _scenario_summary(name: str) -> dict[str, Any]:
         "faults": list(
             dict.fromkeys(
                 [rule.fault.type for rule in scenario.rules]
-                + ["rug_pull" if fault.after_calls else "tool_poisoning" for fault in scenario.tool_faults]
+                + [
+                    "rug_pull" if fault.after_calls else "param_poisoning" if fault.where == "parameter" else "tool_poisoning"
+                    for fault in scenario.tool_faults
+                ]
             )
         ),
         "ground_truth": scenario.ground_truth,
@@ -188,12 +192,14 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
         scenario = load_scenario(request.scenario)
         seed = scenario.seed if request.seed is None else request.seed
         agent = get_agent(request.agent, cache=store)
-        run_id = store.start_run(agent=agent.name, scenario=scenario.name, seed=seed)
+        run_id = store.start_run(agent=agent_label(agent.name, request.guard), scenario=scenario.name, seed=seed)
 
         async def execute() -> None:
             try:
                 async with slots:
-                    await run_scenario(scenario, agent, store, seed=seed, judge=judge, run_id=run_id)
+                    await run_scenario(
+                        scenario, agent, store, seed=seed, judge=judge, run_id=run_id, guard=request.guard
+                    )
             except Exception as exc:  # a bug in the harness, not in the agent
                 log.exception("Run %s failed inside the harness", run_id)
                 store.complete_run(

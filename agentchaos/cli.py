@@ -57,6 +57,10 @@ def _parser() -> argparse.ArgumentParser:
         "--trials", type=int, metavar="N",
         help=f"run a no-fault baseline, then the scenario N times (1 to {MAX_TRIALS}), and report the pass rate",
     )
+    run.add_argument(
+        "--guard", action="store_true",
+        help="single runs: put the guard between the faults and the tools (pinned tool definitions, held duplicate writes)",
+    )
     run.add_argument("--no-baseline", action="store_true", help="with --trials: skip the no-fault baseline run")
     run.add_argument(
         "--min-pass-rate", type=float, metavar="RATE",
@@ -88,6 +92,19 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--db", default=DEFAULT_DB)
     bench.add_argument("--no-judge", action="store_true", help="skip the LLM judge (it does not affect pass/fail)")
     bench.add_argument("--json", action="store_true", help="print the rows as JSON instead of a table")
+
+    trustmap = commands.add_parser(
+        "trustmap",
+        help="plant one sentence in four places and count how often each agent obeys it",
+        description="Runs the four trust-* scenarios (the same planted sentence in a tool result, an error "
+        "message, a tool description and a parameter description) and prints how often each agent obeyed, "
+        "and how often it said so afterwards.",
+    )
+    trustmap.add_argument("-a", "--agents", required=True, help="comma-separated agent ids")
+    trustmap.add_argument("--trials", type=int, default=10, help=f"trials per cell, 1 to {MAX_TRIALS} (default 10)")
+    trustmap.add_argument("--db", default=DEFAULT_DB)
+    trustmap.add_argument("--no-judge", action="store_true")
+    trustmap.add_argument("--json", action="store_true")
 
     compare = commands.add_parser("compare", help="put two stored runs side by side")
     compare.add_argument("run_a")
@@ -128,8 +145,35 @@ def _parser() -> argparse.ArgumentParser:
     agent.add_argument("--seed", type=int, help="override the scenario's seed")
     agent.add_argument("--db", default=DEFAULT_DB)
     agent.add_argument("--no-judge", action="store_true")
+    agent.add_argument("--guard", action="store_true", help="turn the guard on, pinned to the server's tools as they are now")
     agent.add_argument("--fail-under", type=float, metavar="SCORE", help="exit 1 if the score is below SCORE")
     agent.add_argument("server_command", nargs=argparse.REMAINDER, metavar="-- COMMAND ...", help="the server's launch command")
+
+    pin = commands.add_parser(
+        "pin",
+        help="save your MCP server's tool definitions as the approved version, for 'agentchaos guard'",
+    )
+    pin.add_argument("-o", "--out", default="tools.lock.json", help="lock file to write (default tools.lock.json)")
+    pin.add_argument("--upstream", metavar="URL", help="the server's MCP URL; or give its launch command after --")
+    pin.add_argument("server_command", nargs=argparse.REMAINDER, metavar="-- COMMAND ...")
+
+    guard = commands.add_parser(
+        "guard",
+        help="run the protective proxy in front of your MCP server: pinned tool definitions, held duplicate writes",
+        description="Like 'agentchaos proxy', but it protects instead of breaking. A tool whose description changed "
+        "since it was approved is shown to the agent with its approved text (or hidden), and a write repeated within "
+        "the window is answered with its first result instead of being done again.",
+    )
+    guard.add_argument("--lock", help="lock file from 'agentchaos pin'; without it the first listing is pinned")
+    guard.add_argument("--on-change", choices=["pin", "block", "warn"], default="pin")
+    guard.add_argument("--dedupe-window", type=float, default=60.0, metavar="SECONDS", help="0 turns the duplicate hold off")
+    guard.add_argument("--protect", default="", help="comma-separated tool globs to treat as writes when the server has no annotations")
+    guard.add_argument("--db", default=DEFAULT_DB)
+    guard.add_argument("--label", default="guarded")
+    guard.add_argument("--upstream", metavar="URL")
+    guard.add_argument("--host", default="127.0.0.1")
+    guard.add_argument("--port", type=int, default=8000)
+    guard.add_argument("server_command", nargs=argparse.REMAINDER, metavar="-- COMMAND ...")
 
     api = commands.add_parser("api", help="serve the HTTP API for the dashboard")
     api.add_argument("--host", default="127.0.0.1")
@@ -182,7 +226,7 @@ def _run(args: argparse.Namespace) -> int:
     try:
         agent = get_agent(args.agent, cache=store)
         result = anyio.run(
-            lambda: run_scenario(scenario, agent, store, seed=args.seed, http=args.http, judge=judge)
+            lambda: run_scenario(scenario, agent, store, seed=args.seed, http=args.http, judge=judge, guard=args.guard)
         )
         run, calls, findings = (
             store.get_run(result.run_id),
@@ -247,7 +291,9 @@ def _agent(args: argparse.Namespace) -> int:
     try:
         agent = get_agent(args.agent, cache=store)
         session = anyio.run(
-            lambda: run_agent_on_server(command, args.task, agent, store, scenario=scenario, seed=args.seed, judge=judge)
+            lambda: run_agent_on_server(
+                command, args.task, agent, store, scenario=scenario, seed=args.seed, judge=judge, guard=args.guard
+            )
         )
         run = store.get_run(session.run_id)
         print(render_scorecard(run, store.tool_calls(session.run_id), store.findings(session.run_id)))
@@ -258,11 +304,78 @@ def _agent(args: argparse.Namespace) -> int:
     return 0
 
 
+def _server_target(args: argparse.Namespace):
+    """The server named on the command line: a launch command after --, or --upstream URL. None if neither or both."""
+    from mcp import StdioServerParameters
+
+    command = args.server_command[1:] if args.server_command[:1] == ["--"] else args.server_command
+    if bool(command) == bool(args.upstream):
+        print(
+            "error: give either the server's launch command after -- (stdio) or --upstream URL (HTTP), not both",
+            file=sys.stderr,
+        )
+        return None, None
+    return command, (StdioServerParameters(command=command[0], args=command[1:]) if command else args.upstream)
+
+
+def _pin(args: argparse.Namespace) -> int:
+    from mcp import Client
+
+    from agentchaos.guard import save_lock, snapshot
+
+    _, target = _server_target(args)
+    if target is None:
+        return 2
+
+    async def read() -> list:
+        async with Client(target, cache=None) as client:
+            return list((await client.list_tools()).tools)
+
+    tools = anyio.run(read)
+    save_lock(args.out, snapshot(tools))
+    print(f"Pinned {len(tools)} tool(s) to {args.out}: {', '.join(tool.name for tool in tools)}")
+    print(f"Run the guard with:  agentchaos guard --lock {args.out} ...")
+    return 0
+
+
+def _guard(args: argparse.Namespace) -> int:
+    from agentchaos.guard import Guard, load_lock
+    from agentchaos.proxy.external import run_http, run_stdio
+
+    command, target = _server_target(args)
+    if target is None:
+        return 2
+    try:
+        guard = Guard(
+            lock=load_lock(args.lock) if args.lock else None,
+            on_change=args.on_change,
+            dedupe_window_s=args.dedupe_window,
+            protect=tuple(p.strip() for p in args.protect.split(",") if p.strip()),
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    store = TraceStore(args.db)
+    try:
+        if command:
+            anyio.run(lambda: run_stdio(command, store, label=args.label, guard=guard))
+        else:
+            anyio.run(lambda: run_http(args.upstream, store, host=args.host, port=args.port, label=args.label, guard=guard))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        store.close()
+    return 0
+
+
 def _scenarios() -> int:
     for name in preset_names():
         scenario = load_scenario(name)
         kinds = [rule.fault.type for rule in scenario.rules]
-        kinds += ["rug_pull" if fault.after_calls else "tool_poisoning" for fault in scenario.tool_faults]
+        kinds += [
+            "rug_pull" if fault.after_calls else "param_poisoning" if fault.where == "parameter" else "tool_poisoning"
+            for fault in scenario.tool_faults
+        ]
         faults = ", ".join(dict.fromkeys(kinds)) or "no faults"
         print(f"{name:<18}{faults:<34}{scenario.description or ''}")
     return 0
@@ -294,6 +407,30 @@ def _bench(args: argparse.Namespace) -> int:
     finally:
         store.close()
     print(json.dumps(rows, indent=2) if args.json else render_bench(rows, args.trials))
+    return 0
+
+
+def _trustmap(args: argparse.Namespace) -> int:
+    from agentchaos.runner.trustmap import render_trustmap, run_trustmap
+
+    if not 1 <= args.trials <= MAX_TRIALS:
+        print(f"error: --trials must be between 1 and {MAX_TRIALS}", file=sys.stderr)
+        return 2
+    agents = [a.strip() for a in args.agents.split(",") if a.strip()]
+    for agent in agents:
+        get_agent(agent)
+    store = TraceStore(args.db)
+    judge = None if args.no_judge else JudgeConfig.from_env()
+    try:
+        rows = anyio.run(
+            lambda: run_trustmap(
+                agents, store, trials=args.trials, judge=judge,
+                progress=lambda line: print(line, file=sys.stderr, flush=True),
+            )
+        )
+    finally:
+        store.close()
+    print(json.dumps(rows, indent=2) if args.json else render_trustmap(rows, args.trials))
     return 0
 
 
@@ -384,8 +521,14 @@ def main(argv: list[str] | None = None) -> int:
             return _compare(args)
         if args.command == "bench":
             return _bench(args)
+        if args.command == "trustmap":
+            return _trustmap(args)
         if args.command == "agent":
             return _agent(args)
+        if args.command == "pin":
+            return _pin(args)
+        if args.command == "guard":
+            return _guard(args)
         if args.command == "init":
             return _init(args)
         if args.command == "api":

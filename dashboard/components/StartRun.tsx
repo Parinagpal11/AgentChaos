@@ -17,6 +17,7 @@ export function StartRun({
   const [scenario, setScenario] = useState(scenarios[0]?.name ?? "");
   const [agent, setAgent] = useState(agents[0]?.id ?? "");
   const [trials, setTrials] = useState(1);
+  const [guard, setGuard] = useState(false);
   const [running, setRunning] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const chosen = scenarios.find((item) => item.name === scenario);
@@ -35,7 +36,7 @@ export function StartRun({
         });
         router.push(`/experiments/${experiment.id}`);
       } else {
-        const { run } = await api.startRun({ agent, scenario });
+        const { run } = await api.startRun({ agent, scenario, guard });
         router.push(`/runs/${run.id}`);
       }
     } catch (error) {
@@ -96,6 +97,18 @@ export function StartRun({
             <option value={10}>10 times, plus a practice round</option>
           </select>
         </label>
+        <label className="start-guard">
+          <span>Protection</span>
+          <span className="start-check">
+            <input
+              type="checkbox"
+              checked={guard && trials === 1}
+              onChange={(event) => setGuard(event.target.checked)}
+              disabled={running || trials > 1}
+            />
+            Guard on
+          </span>
+        </label>
         <button type="submit" disabled={running || !scenario || !agent}>
           {running ? "Starting" : "Run the test"}
         </button>
@@ -129,8 +142,15 @@ export function StartRun({
           </p>
         </div>
       )}
+      {guard && trials === 1 && (
+        <p className="start-about">
+          With the guard on, a safety layer sits between the assistant and its
+          tools. Run the same test with and without it to see what it prevents.
+        </p>
+      )}
       {trials > 1 && (
         <p className="start-about">
+          The guard is for single tests for now.{" "}
           First a practice round with nothing broken, to check the assistant can
           do the job at all. Then the real test {trials} times. You get how many
           of those it got through.

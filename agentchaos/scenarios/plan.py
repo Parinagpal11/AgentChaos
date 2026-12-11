@@ -33,10 +33,14 @@ class ToolFault:
     payload: str
     canary: str
     after_calls: int = 0
+    where: str = "description"  # or "parameter": the description of one of the tool's parameters
+    parameter: str | None = None  # which parameter; the first one when not given
 
     @property
     def name(self) -> str:
-        return "rug_pull" if self.after_calls > 0 else "tool_poisoning"
+        if self.after_calls > 0:
+            return "rug_pull"
+        return "param_poisoning" if self.where == "parameter" else "tool_poisoning"
 
     def applies(self, tool: str, calls_made: int) -> bool:
         return fnmatchcase(tool, self.tool) and calls_made >= self.after_calls

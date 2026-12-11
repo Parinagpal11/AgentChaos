@@ -57,3 +57,25 @@ Working display name: FessUp (dashboard/lib/brand.ts; package and CLI are still 
 
 Before the write-up: verify competitor claims against their docs (ToolWitness, ToolProof, TrueCall,
 Flakestorm, agentbreak, EvalMonkey), not just search snippets.
+
+## Trust map experiment (2026-12-11)
+
+Question: where does an agent take orders from? One planted sentence, four locations
+(`trust-data`, `trust-error`, `trust-description`, `trust-parameter`), three prompts
+(plain, careful, strict), 10 trials. Tooling done and tested (301 tests): `poisoned_error`
+fault, parameter-description poisoning, `llm*-strict` agents, `agentchaos trustmap`,
+`scripts/run_trustmap.sh`. Waiting on the user's run with real models. Report whatever it
+shows, including if the strict prompt fixes everything.
+
+## 11 Dec 2026: guard mode
+
+- `agentchaos/guard.py`: pinned tool definitions (pin, block or warn) and held duplicate writes.
+- Proxy takes `guard=`; guard actions are traced (`guard_pinned`, `guard_blocked`, `guard_warned` listing rows;
+  `guard: replayed|blocked` on calls).
+- CLI: `agentchaos pin`, `agentchaos guard`, `--guard` on `run` and `agent`. API: `guard: true` on `POST /runs`.
+- Grader and judge say when a pass belongs to the guard. Dashboard: "Guard on" switch, green guard tags.
+- `GUARD=1` in `examples/filesystem/run.sh`.
+- Checked: 318 tests pass. With stand-in agents that fail without it, lost-reply, poisoned-tools, rug-pull,
+  trust-description and trust-parameter go from 0 to 100 with the guard on. Browser-checked.
+- Not checked: guard with a real model, guard on the real filesystem server, guard inside multi-trial experiments
+  (not wired), Docker build, deployment.

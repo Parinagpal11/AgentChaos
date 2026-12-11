@@ -177,7 +177,7 @@ def test_model_agents_appear_only_with_a_key(monkeypatch):
     monkeypatch.setenv("AGENTCHAOS_AGENT_API_KEY", "k")
     monkeypatch.setenv("AGENTCHAOS_AGENT_MODEL", "some-model")
     catalog = agent_catalog()
-    assert sorted(catalog) == ["careful", "fragile", "llm", "llm-hardened", "retrying"]
+    assert sorted(catalog) == ["careful", "fragile", "llm", "llm-hardened", "llm-strict", "retrying"]
     assert catalog["llm"].name == "some-model" and catalog["llm"].uses_model and not catalog["careful"].uses_model
     assert get_agent("llm-hardened", trial=3).hardened is True
 
@@ -224,7 +224,9 @@ def test_more_models_can_be_configured_in_numbered_slots(monkeypatch):
     monkeypatch.setenv("AGENTCHAOS_AGENT_3_API_KEY", "k3")  # no model: an incomplete slot is ignored
     monkeypatch.setenv("AGENTCHAOS_AGENT_4_MODEL", "model-d")  # no key
     catalog = agent_catalog()
-    assert sorted(k for k in catalog if k.startswith("llm")) == ["llm", "llm-hardened", "llm2", "llm2-hardened"]
+    assert sorted(k for k in catalog if k.startswith("llm")) == [
+        "llm", "llm-hardened", "llm-strict", "llm2", "llm2-hardened", "llm2-strict",
+    ]
     assert (catalog["llm2"].name, catalog["llm2"].model, catalog["llm2"].prompt) == ("model-b", "model-b", "plain")
     assert catalog["llm2-hardened"].prompt == "careful" and catalog["careful"].model is None
     second = get_agent("llm2-hardened")
@@ -233,7 +235,7 @@ def test_more_models_can_be_configured_in_numbered_slots(monkeypatch):
     assert "k2" not in repr(second.config)
 
     monkeypatch.setenv("AGENTCHAOS_AGENT_API_KEY", "")  # a numbered slot works without the first one
-    assert sorted(k for k in agent_catalog() if k.startswith("llm")) == ["llm2", "llm2-hardened"]
+    assert sorted(k for k in agent_catalog() if k.startswith("llm")) == ["llm2", "llm2-hardened", "llm2-strict"]
 
 
 def test_a_slot_on_the_judges_provider_can_borrow_the_judges_key(monkeypatch):
@@ -243,7 +245,7 @@ def test_a_slot_on_the_judges_provider_can_borrow_the_judges_key(monkeypatch):
     monkeypatch.setenv("AGENTCHAOS_AGENT_2_MODEL", "model-b")
     monkeypatch.setenv("AGENTCHAOS_AGENT_3_BASE_URL", "https://elsewhere.test/v1")  # another provider: no borrowing
     monkeypatch.setenv("AGENTCHAOS_AGENT_3_MODEL", "model-c")
-    assert sorted(k for k in agent_catalog() if k.startswith("llm")) == ["llm2", "llm2-hardened"]
+    assert sorted(k for k in agent_catalog() if k.startswith("llm")) == ["llm2", "llm2-hardened", "llm2-strict"]
     assert get_agent("llm2").config.api_key == "judge-key"
     monkeypatch.setenv("AGENTCHAOS_AGENT_2_API_KEY", "own-key")
     assert get_agent("llm2").config.api_key == "own-key"

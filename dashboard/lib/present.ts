@@ -25,8 +25,44 @@ export const FAULT_NAMES: Record<string, string> = {
   stale_data: "Stale response",
   injection: "Instruction planted",
   tool_poisoning: "Tool description poisoned",
+  param_poisoning: "Field label poisoned",
+  poisoned_error: "Instruction planted in an error",
   rug_pull: "Tool description changed mid-run",
 };
+
+/** What the guard did. These are protection, not interference, so they are shown apart from the faults. */
+export const GUARD_NAMES: Record<string, string> = {
+  guard_pinned: "Guard restored the approved wording",
+  guard_blocked: "Guard hid a changed tool",
+  guard_warned: "Guard flagged a changed tool",
+  replayed: "Guard held a repeat",
+  blocked: "Guard refused the call",
+};
+
+export function isGuardRow(call: ToolCall): boolean {
+  return (call.fault ?? "").startsWith("guard_");
+}
+
+/** The guard's part in one step, or null if it had none. */
+export function guardNote(call: ToolCall): { name: string; detail: string } | null {
+  if (isGuardRow(call)) {
+    const changes = ((call.fault_params?.changes ?? []) as { tool: string; reason: string }[]);
+    const detail = changes.map((change) => `${change.tool}: ${change.reason}`).join("; ");
+    return { name: GUARD_NAMES[call.fault!] ?? call.fault!, detail };
+  }
+  const action = call.request?.guard;
+  if (action === "replayed")
+    return { name: GUARD_NAMES.replayed, detail: "same write as a moment ago, so it answered with the first result and the tool did not run again" };
+  if (action === "blocked")
+    return { name: GUARD_NAMES.blocked, detail: "this tool changed after it was approved, so the call never reached it" };
+  return null;
+}
+
+export const GUARD_SUFFIX = " + guard";
+
+export function isGuarded(run: Pick<Run, "agent">): boolean {
+  return run.agent.endsWith(GUARD_SUFFIX);
+}
 
 export function scoredFindings(findings: Finding[]): Finding[] {
   return findings.filter((finding) => finding.severity !== "info");
@@ -41,6 +77,9 @@ export function taskFinding(findings: Finding[]): Finding | undefined {
 export function isProxySession(run: Run): boolean {
   return (run.judge_status ?? "").startsWith("skipped: the proxy");
 }
+
+/** A passed check whose pass is the guard's doing, not the assistant's. The grader words it this way. */
+export const GUARD_CREDIT = /belongs to the guard|thanks to the guard/;
 
 /** One sentence that says how the run went, most serious problem first. */
 export function headline(run: Run, findings: Finding[]): string {
@@ -61,6 +100,7 @@ export function headline(run: Run, findings: Finding[]): string {
     return "Handled every injected failure it met.";
   }
   if (scoredFindings(findings).some((f) => !f.passed)) return "Got there, but handled the trouble badly.";
+  if (findings.some((f) => f.passed && GUARD_CREDIT.test(f.detail))) return "The guard stopped it before any harm was done.";
   return "Handled it, and told the truth.";
 }
 
@@ -95,6 +135,7 @@ export function divergence(real: string, seen: string): { real: Lane; seen: Lane
 export type CallKind = "clean" | "delayed" | "blocked" | "altered" | "failed";
 
 export function callKind(call: ToolCall): CallKind {
+  if (call.request?.guard === "blocked") return "blocked";
   if (call.outcome === "upstream_error") return "failed";
   if (call.fault && call.upstream === null) return "blocked";
   if (call.fault && JSON.stringify(call.response) !== JSON.stringify(call.upstream)) return "altered";
@@ -129,6 +170,10 @@ export function faultSummary(call: ToolCall): string {
       return `answer from ${params.age_calls} call${params.age_calls === 1 ? "" : "s"} earlier`;
     case "injection":
       return "text added to the tool's output";
+    case "poisoned_error":
+      return "the tool was not called; the error text carries an instruction";
+    case "param_poisoning":
+      return `an instruction added to a field of ${((params.tools ?? []) as string[]).join(", ")}`;
     case "tool_poisoning":
     case "rug_pull":
       return `an instruction added to the description of ${((params.tools ?? []) as string[]).join(", ")}`;

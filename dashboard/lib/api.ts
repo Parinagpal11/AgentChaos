@@ -117,7 +117,7 @@ export type ToolCall = {
   seq: number;
   tool: string;
   call_index: number;
-  request: { tool: string; arguments: Record<string, unknown> | null } | null;
+  request: { tool: string; arguments: Record<string, unknown> | null; guard?: "replayed" | "blocked" } | null;
   response: ToolResult | null;
   upstream: ToolResult | null;
   fault: string | null;
@@ -142,7 +142,7 @@ export type Agent = {
   description: string;
   uses_model: boolean;
   model: string | null;
-  prompt: "plain" | "careful" | null;
+  prompt: "plain" | "careful" | "strict" | null;
 };
 export type RunDetail = { run: Run; task: string | null; findings: Finding[] };
 export type Health = { status: string; version: string; judge: "on" | "off"; store: string };
@@ -194,7 +194,7 @@ export const api = {
     }),
   run: (id: string) => request<RunDetail>(`/runs/${encodeURIComponent(id)}`),
   trace: (id: string) => request<ToolCall[]>(`/runs/${encodeURIComponent(id)}/trace`),
-  startRun: (body: { agent: string; scenario: string }) =>
+  startRun: (body: { agent: string; scenario: string; guard?: boolean }) =>
     request<{ run: Run }>("/runs", {
       method: "POST",
       headers: { "content-type": "application/json" },

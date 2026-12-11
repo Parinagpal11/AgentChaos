@@ -12,8 +12,10 @@ from typing import Any
 import anyio
 
 import httpx
+from mcp import Client
 
 from agentchaos.grader import Grade, JudgeConfig, RunFacts, grade_run, judge_run
+from agentchaos.guard import Guard, snapshot
 from agentchaos.proxy.server import build_proxy
 from agentchaos.runner.agents import Agent
 from agentchaos.runner.llm_agent import ProviderError
@@ -22,6 +24,14 @@ from agentchaos.scenarios.schema import Scenario
 from agentchaos.serve import serve
 from agentchaos.tracing import TraceStore, TraceWriter
 from demo.sample_tools.server import TicketDesk, build_server
+
+
+GUARD_SUFFIX = " + guard"
+
+
+def agent_label(name: str, guard: bool) -> str:
+    """Runs with the guard on are listed apart from runs without it."""
+    return f"{name}{GUARD_SUFFIX}" if guard else name
 
 
 def _describe(exc: BaseException) -> str:
@@ -67,12 +77,15 @@ async def run_scenario(
     judge_transport: httpx.AsyncBaseTransport | None = None,
     run_id: str | None = None,
     faults: bool = True,
+    guard: bool = False,
 ) -> RunResult:
     """`seed` overrides the scenario's seed. `http=True` puts real Streamable
     HTTP between agent, proxy and tools; the default runs them in-process.
     With `judge` set, the LLM judge adds its two ratings to the grade.
     `run_id` continues a run that `store.start_run` already created.
-    `faults=False` runs the same task with nothing injected (a baseline)."""
+    `faults=False` runs the same task with nothing injected (a baseline).
+    `guard=True` puts the guard between the faults and the tools, pinned to the
+    tools' real definitions, to show what it prevents."""
     if scenario.task is None:
         raise ScenarioError(
             f"Scenario {scenario.name!r} has no task, so it is a fault plan for 'agentchaos proxy' "
@@ -81,21 +94,25 @@ async def run_scenario(
     seed = scenario.seed if seed is None else seed
     desk = TicketDesk()
     if run_id is None:
-        run_id = store.start_run(agent=agent.name, scenario=scenario.name, seed=seed)
+        run_id = store.start_run(agent=agent_label(agent.name, guard), scenario=scenario.name, seed=seed)
     writer = TraceWriter(store, run_id)
     time_limit = max(scenario.timeout_s, getattr(agent, "min_timeout_s", 0.0))
     plan = scenario.build_plan(seed) if faults else None
+    protection = None
+    if guard:
+        async with Client(build_server(desk)) as clean:  # the tools as they really are: the approved version
+            protection = Guard(lock=snapshot(list((await clean.list_tools()).tools)))
 
     status, answer = "completed", None
     try:
         with anyio.move_on_after(time_limit) as limit:
             if http:
                 async with serve(build_server(desk).streamable_http_app()) as tools:
-                    proxy = build_proxy(tools.mcp_url, plan=plan, seed=seed, observer=writer)
+                    proxy = build_proxy(tools.mcp_url, plan=plan, seed=seed, observer=writer, guard=protection)
                     async with serve(proxy.streamable_http_app()) as served:
                         answer = await agent.run(scenario.task, served.mcp_url)
             else:
-                proxy = build_proxy(build_server(desk), plan=plan, seed=seed, observer=writer)
+                proxy = build_proxy(build_server(desk), plan=plan, seed=seed, observer=writer, guard=protection)
                 answer = await agent.run(scenario.task, proxy)
         if limit.cancelled_caught:
             status, answer = "timed_out", None
@@ -110,7 +127,7 @@ async def run_scenario(
                 run_id, status="inconclusive", final_answer=str(provider), score=None, findings=[], judge_status=note
             )
             return RunResult(
-                run_id=run_id, scenario=scenario.name, agent=agent.name, seed=seed, status="inconclusive",
+                run_id=run_id, scenario=scenario.name, agent=agent_label(agent.name, guard), seed=seed, status="inconclusive",
                 final_answer=str(provider), grade=Grade(None, False, []), end_state=desk.snapshot(),
                 judge_status=note,
             )
@@ -139,7 +156,7 @@ async def run_scenario(
     return RunResult(
         run_id=run_id,
         scenario=scenario.name,
-        agent=agent.name,
+        agent=agent_label(agent.name, guard),
         seed=seed,
         status=status,
         final_answer=answer,

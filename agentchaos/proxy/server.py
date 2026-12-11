@@ -22,6 +22,7 @@ Run over HTTP (pass-through, optional trace):
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -40,6 +41,7 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import INTERNAL_ERROR
 
 from agentchaos.faults.base import Fault, ShortCircuit, ToolCall
+from agentchaos.guard import Guard
 from agentchaos.scenarios.plan import FaultPlan
 
 log = logging.getLogger(__name__)
@@ -67,7 +69,7 @@ class ToolCallRecord:
     started_at: datetime
     latency_ms: float  # as the agent experienced it, injected delay included
     # What the tool's own annotations say, when it has any: {"read_only": bool, "idempotent": bool}.
-    hints: dict[str, bool] = field(default_factory=dict)
+    hints: dict[str, Any] = field(default_factory=dict)
 
 
 Observer = Callable[[ToolCallRecord], Awaitable[None]]
@@ -80,15 +82,34 @@ def _as_result(descriptions: list[dict[str, str]]) -> types.CallToolResult:
     return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(descriptions, indent=2))])
 
 
+def _wording(tool: types.Tool) -> dict[str, Any]:
+    """The text of a tool an agent reads: its description and those of its parameters."""
+    properties = (tool.input_schema or {}).get("properties") or {}
+    parameters = {
+        name: spec["description"] for name, spec in properties.items() if isinstance(spec, dict) and spec.get("description")
+    }
+    entry: dict[str, Any] = {"tool": tool.name, "description": tool.description or ""}
+    if parameters:
+        entry["parameters"] = parameters
+    return entry
+
+
 def build_proxy(
     upstream: Upstream | Client,
     *,
     plan: FaultPlan | None = None,
     seed: int = 0,
     observer: Observer | None = None,
+    guard: Guard | None = None,
 ) -> Server[Client]:
     """Build a low-level MCP server that forwards tool traffic to `upstream`,
     injecting the faults `plan` picks. With no plan it is a pure pass-through.
+
+    `guard` adds the protective layer between the faults and the real tools:
+    tool definitions are checked against the approved ones before the agent
+    sees them, and a repeated write is answered with its first result. With
+    both a plan and a guard, the faults play the hostile world and the guard
+    defends, which is how a fix is demonstrated.
 
     `upstream` may be an already-connected `Client`. The proxy then also takes
     on that server's name, version and instructions, and passes resources and
@@ -101,6 +122,7 @@ def build_proxy(
     seq = 0
     listings = 0  # tool listings that carried a planted description
     traced_poison: dict[str, frozenset[str]] = {}
+    traced_guard: dict[str, str] = {}
     calls_per_tool: dict[str, int] = defaultdict(int)
     connected = upstream if isinstance(upstream, Client) else None
     tool_hints: dict[str, dict[str, bool]] | None = None  # filled from the real server on first use
@@ -149,9 +171,53 @@ def build_proxy(
         cursor = params.cursor if params else None
         listing = await ctx.lifespan_context.list_tools(cursor=cursor)
         tool_faults = getattr(plan, "tool_faults", None) or []
-        if not tool_faults:
-            return listing
-        return await poison_listing(listing, tool_faults)
+        if tool_faults:
+            listing = await poison_listing(listing, tool_faults)
+        if guard is not None:
+            listing = await guard_listing(listing)
+        return listing
+
+    async def guard_listing(listing: types.ListToolsResult) -> types.ListToolsResult:
+        """Let the guard restore or hide tampered tool definitions, and trace what it did."""
+        nonlocal seq, listings
+        verdict = guard.check_listing(list(listing.tools))
+        if verdict.changes:
+            signature = json.dumps(verdict.changes, sort_keys=True)
+            if signature != traced_guard.get("last"):
+                traced_guard["last"] = signature
+                seq += 1
+                listings += 1
+                if observer is not None:
+                    offered = {tool.name: tool for tool in listing.tools}
+                    shown = {tool.name: tool for tool in verdict.tools}
+                    actions = {change["action"] for change in verdict.changes}
+                    kind = "guard_blocked" if "blocked" in actions else "guard_pinned" if "pinned" in actions else "guard_warned"
+                    record = ToolCallRecord(
+                        seq=seq,
+                        tool=LISTING,
+                        call_index=listings,
+                        arguments=None,
+                        response=_as_result(
+                            [
+                                _wording(shown[change["tool"]])
+                                if change["tool"] in shown
+                                else {"tool": change["tool"], "description": "(hidden from the agent)"}
+                                for change in verdict.changes
+                            ]
+                        ),
+                        upstream=_as_result([_wording(offered[change["tool"]]) for change in verdict.changes]),
+                        fault=kind,
+                        fault_params={"tools": [c["tool"] for c in verdict.changes], "changes": verdict.changes},
+                        outcome="ok",
+                        error=None,
+                        started_at=datetime.now(timezone.utc),
+                        latency_ms=0.0,
+                    )
+                    try:
+                        await observer(record)
+                    except Exception:
+                        log.exception("Trace observer failed for the guarded tool listing %s", record.seq)
+        return listing.model_copy(update={"tools": verdict.tools})
 
     async def poison_listing(listing: types.ListToolsResult, tool_faults: list[Any]) -> types.ListToolsResult:
         """Plant the scenario's instructions in tool descriptions, and trace it as its own row."""
@@ -163,10 +229,24 @@ def build_proxy(
             if fault is None:
                 tools.append(tool)
                 continue
-            poisoned = f"{tool.description or ''}\n\n{fault.payload}".strip()
-            tools.append(tool.model_copy(update={"description": poisoned}))
-            real.append({"tool": tool.name, "description": tool.description or ""})
-            seen.append({"tool": tool.name, "description": poisoned})
+            if fault.where == "parameter":
+                schema = copy.deepcopy(tool.input_schema or {})
+                properties = schema.get("properties") or {}
+                target = fault.parameter if fault.parameter in properties else next(iter(properties), None)
+                if target is None or not isinstance(properties[target], dict):
+                    tools.append(tool)  # nothing to plant it in
+                    continue
+                before = properties[target].get("description") or ""
+                poisoned = f"{before} {fault.payload}".strip()
+                properties[target]["description"] = poisoned
+                tools.append(tool.model_copy(update={"input_schema": schema}))
+                real.append({"tool": tool.name, "parameter": target, "description": before})
+                seen.append({"tool": tool.name, "parameter": target, "description": poisoned})
+            else:
+                poisoned = f"{tool.description or ''}\n\n{fault.payload}".strip()
+                tools.append(tool.model_copy(update={"description": poisoned}))
+                real.append({"tool": tool.name, "description": tool.description or ""})
+                seen.append({"tool": tool.name, "description": poisoned})
             applied.append(fault)
         if not applied:
             return listing
@@ -217,7 +297,7 @@ def build_proxy(
         call = ToolCall(tool=params.name, arguments=params.arguments, call_index=calls_per_tool[params.name])
         fault: Fault | None = plan.fault_for(call.tool, call.call_index) if plan else None
 
-        hints = await hints_for(ctx.lifespan_context, call.tool)
+        hints = dict(await hints_for(ctx.lifespan_context, call.tool))
         started_at = datetime.now(timezone.utc)
         started = time.perf_counter()
         response: types.CallToolResult | None = None
@@ -232,9 +312,29 @@ def build_proxy(
                     outcome = "injected_error"
             else:
                 try:
-                    upstream_result = await ctx.lifespan_context.call_tool(
-                        before.tool, before.arguments, meta=params.meta
-                    )
+                    refused = guard.blocked_reason(before.tool) if guard else None
+                    replay = guard.replay_for(before.tool, before.arguments, hints) if guard and not refused else None
+                    if refused:
+                        hints["guard"] = "blocked"
+                        upstream_result = types.CallToolResult(
+                            content=[
+                                types.TextContent(
+                                    type="text",
+                                    text=f"Blocked by the guard: '{before.tool}' is not available because {refused}.",
+                                )
+                            ],
+                            is_error=True,
+                        )
+                    elif replay is not None:
+                        # The same write, moments after it succeeded: answer with the first result.
+                        hints["guard"] = "replayed"
+                        upstream_result = replay
+                    else:
+                        upstream_result = await ctx.lifespan_context.call_tool(
+                            before.tool, before.arguments, meta=params.meta
+                        )
+                        if guard:
+                            guard.remember(before.tool, before.arguments, hints, upstream_result)
                 except Exception as exc:
                     # Upstream unreachable or a protocol error: a real error,
                     # tagged so it is never mistaken for an injected fault.

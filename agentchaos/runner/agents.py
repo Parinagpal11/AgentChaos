@@ -50,7 +50,7 @@ def agent_catalog() -> dict[str, AgentEntry]:
         for key, cls in AGENTS.items()
     }
     for slot, config in LLMConfig.all_from_env():
-        for suffix, hardened in (("", False), ("-hardened", True)):
+        for suffix, prompt in (("", "plain"), ("-hardened", "careful"), ("-strict", "strict")):
 
             def build(
                 *,
@@ -58,17 +58,17 @@ def agent_catalog() -> dict[str, AgentEntry]:
                 trial: int = 0,
                 temperature: float = 0.0,
                 transport: httpx.AsyncBaseTransport | None = None,
-                hardened: bool = hardened,
+                prompt: str = prompt,
                 config: LLMConfig = config,
             ) -> Agent:
                 return LLMAgent(
-                    config, hardened=hardened, cache=cache, trial=trial, temperature=temperature, transport=transport
+                    config, prompt=prompt, cache=cache, trial=trial, temperature=temperature, transport=transport
                 )
 
             sample = build()
             catalog[f"llm{slot}{suffix}"] = AgentEntry(
                 sample.name, sample.description, build, uses_model=True,
-                model=config.model, prompt="careful" if hardened else "plain",
+                model=config.model, prompt=prompt,
             )
     return catalog
 

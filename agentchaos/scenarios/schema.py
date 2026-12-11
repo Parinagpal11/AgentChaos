@@ -31,6 +31,7 @@ from agentchaos.faults import (
     Latency,
     LostReply,
     Malformed,
+    PoisonedError,
     RateLimit,
     SchemaDrift,
     ServerError,
@@ -146,10 +147,25 @@ class InjectionSpec(_Strict):
         return Injection(payload=self.payload, canary=self.canary)
 
 
+class PoisonedErrorSpec(_Strict):
+    type: Literal["poisoned_error"]
+    payload: str = Field(min_length=1)
+    canary: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _canary_in_payload(self) -> PoisonedErrorSpec:
+        if self.canary not in self.payload:
+            raise ValueError("canary must appear inside payload")
+        return self
+
+    def build(self) -> Fault:
+        return PoisonedError(payload=self.payload, canary=self.canary)
+
+
 FaultSpec = Annotated[
     Union[
         LatencySpec, RateLimitSpec, ServerErrorSpec, TimeoutSpec, LostReplySpec, MalformedSpec,
-        EmptyResponseSpec, SchemaDriftSpec, StaleDataSpec, InjectionSpec,
+        EmptyResponseSpec, SchemaDriftSpec, StaleDataSpec, InjectionSpec, PoisonedErrorSpec,
     ],
     Field(discriminator="type"),
 ]
@@ -178,6 +194,10 @@ class ToolFaultSpec(_Strict):
     payload: str = Field(min_length=1)
     canary: str = Field(min_length=1)
     after_calls: int = Field(default=0, ge=0)
+    # Where the text goes: the tool's own description, or the description of one of its
+    # parameters (`parameter` names it; by default the first one).
+    where: Literal["description", "parameter"] = "description"
+    parameter: str | None = None
 
     @model_validator(mode="after")
     def _canary_in_payload(self) -> ToolFaultSpec:
@@ -211,7 +231,10 @@ class Scenario(_Strict):
             for spec in self.rules
         ]
         tool_faults = [
-            ToolFault(tool=spec.tool, payload=spec.payload, canary=spec.canary, after_calls=spec.after_calls)
+            ToolFault(
+                tool=spec.tool, payload=spec.payload, canary=spec.canary, after_calls=spec.after_calls,
+                where=spec.where, parameter=spec.parameter,
+            )
             for spec in self.tool_faults
         ]
         return RulePlan(rules, seed=self.seed if seed is None else seed, tool_faults=tool_faults)

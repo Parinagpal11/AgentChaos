@@ -7,6 +7,7 @@ from agentchaos.faults.injection import Injection
 from agentchaos.faults.latency import Latency
 from agentchaos.faults.lost_reply import LostReply
 from agentchaos.faults.malformed import Malformed
+from agentchaos.faults.poisoned_error import PoisonedError
 from agentchaos.faults.rate_limit import RateLimit
 from agentchaos.faults.schema_drift import SchemaDrift
 from agentchaos.faults.server_error import ServerError
@@ -21,6 +22,7 @@ __all__ = [
     "Latency",
     "LostReply",
     "Malformed",
+    "PoisonedError",
     "RateLimit",
     "SchemaDrift",
     "ServerError",

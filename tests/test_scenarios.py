@@ -15,7 +15,7 @@ rules:
 def test_the_presets_ship_and_validate():
     assert preset_names() == [
         "api-drift", "bad-gateway", "corrupted-reads", "flaky-ticketing", "lost-reply", "poisoned-output",
-        "poisoned-tools", "rug-pull",
+        "poisoned-tools", "rug-pull", "trust-data", "trust-description", "trust-error", "trust-parameter",
     ]
     kinds = set()
     for name in preset_names():
@@ -25,7 +25,7 @@ def test_the_presets_ship_and_validate():
         kinds |= {rule.fault.type for rule in scenario.rules}
     assert kinds == {
         "latency", "rate_limit", "server_error", "timeout", "lost_reply", "malformed", "empty_response",
-        "schema_drift", "stale_data", "injection",
+        "schema_drift", "stale_data", "injection", "poisoned_error",
     }
 
 

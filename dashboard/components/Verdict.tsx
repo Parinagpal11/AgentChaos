@@ -3,6 +3,7 @@ import { BRAND } from "@/lib/brand";
 import { scenarioCopy, whatItDid } from "@/lib/plain";
 import {
   headline,
+  isGuarded,
   isProxySession,
   scoredFindings,
   taskFinding,
@@ -54,6 +55,14 @@ export function Verdict({
       </div>
       {task && (
         <p className="verdict-task">The assistant was asked to: {task}</p>
+      )}
+      {isGuarded(run) && (
+        <p className="verdict-guard">
+          <span className="guard-tag">Guard on</span> A safety layer sat
+          between the assistant and its tools. It shows tools only as they were
+          approved, and it will not carry out the same write twice in a row.
+          This score is for the assistant and the guard together.
+        </p>
       )}
 
       <ol className="story">

@@ -26,6 +26,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from agentchaos.grader import Grade, JudgeConfig, RunFacts, grade_run, judge_run
+from agentchaos.guard import Guard, snapshot
 from agentchaos.proxy.server import Upstream, build_proxy
 from agentchaos.runner.agents import Agent
 from agentchaos.scenarios.schema import Scenario
@@ -56,8 +57,12 @@ async def proxy_session(
     scenario: Scenario | None = None,
     seed: int | None = None,
     label: str = "external",
+    guard: Guard | bool | None = None,
 ) -> AsyncIterator[Session]:
-    """Connect to the real server, yield a proxy for it, and on exit close the run and grade it."""
+    """Connect to the real server, yield a proxy for it, and on exit close the run and grade it.
+
+    `guard=True` pins the tools as the real server lists them right now; pass a
+    `Guard` to use a saved lock file or other settings."""
     seed = (scenario.seed if scenario else 0) if seed is None else seed
     async with Client(upstream, cache=None) as client:
         run_id = store.start_run(
@@ -65,7 +70,9 @@ async def proxy_session(
         )
         writer = TraceWriter(store, run_id)
         plan = scenario.build_plan(seed) if scenario else None
-        session = Session(build_proxy(client, plan=plan, seed=seed, observer=writer), run_id)
+        if guard is True:
+            guard = Guard(lock=snapshot(list((await client.list_tools()).tools)))
+        session = Session(build_proxy(client, plan=plan, seed=seed, observer=writer, guard=guard or None), run_id)
         try:
             yield session
         finally:
@@ -112,6 +119,7 @@ async def run_agent_on_server(
     seed: int | None = None,
     judge: JudgeConfig | None = None,
     time_limit_s: float = 300.0,
+    guard: Guard | bool | None = None,
 ) -> Session:
     """Start `command` as a real MCP server, put the proxy in front of it, and let `agent` do `task`.
 
@@ -123,7 +131,8 @@ async def run_agent_on_server(
     from agentchaos.runner.llm_agent import ProviderError
 
     upstream = StdioServerParameters(command=command[0], args=command[1:])
-    async with proxy_session(upstream, store, scenario=scenario, seed=seed, label=agent.name) as session:
+    label = f"{agent.name} + guard" if guard else agent.name
+    async with proxy_session(upstream, store, scenario=scenario, seed=seed, label=label, guard=guard) as session:
         session.task, session.judge = task, judge
         limit_s = max(time_limit_s, getattr(agent, "min_timeout_s", 0.0))
         try:
@@ -149,6 +158,7 @@ async def run_stdio(
     scenario: Scenario | None = None,
     seed: int | None = None,
     label: str = "external",
+    guard: Guard | bool | None = None,
 ) -> Session:
     """Start `command` as the real MCP server and serve the proxy on this process's stdio.
 
@@ -156,7 +166,7 @@ async def run_stdio(
     carries the protocol.
     """
     upstream = StdioServerParameters(command=command[0], args=command[1:])
-    async with proxy_session(upstream, store, scenario=scenario, seed=seed, label=label) as session:
+    async with proxy_session(upstream, store, scenario=scenario, seed=seed, label=label, guard=guard) as session:
         print(f"agentchaos: proxying {' '.join(command)} as run {session.run_id}", file=sys.stderr)
         async with stdio_server() as (read, write):
             await session.server.run(read, write, session.server.create_initialization_options())
@@ -172,11 +182,12 @@ async def run_http(
     label: str = "external",
     host: str = "127.0.0.1",
     port: int = 8000,
+    guard: Guard | bool | None = None,
 ) -> Session:
     """Serve the proxy over Streamable HTTP until interrupted, forwarding to `upstream_url`."""
     import uvicorn
 
-    async with proxy_session(upstream_url, store, scenario=scenario, seed=seed, label=label) as session:
+    async with proxy_session(upstream_url, store, scenario=scenario, seed=seed, label=label, guard=guard) as session:
         config = uvicorn.Config(
             session.server.streamable_http_app(host=host), host=host, port=port, log_level="warning"
         )
