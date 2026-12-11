@@ -59,7 +59,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--guard", action="store_true",
-        help="single runs: put the guard between the faults and the tools (pinned tool definitions, held duplicate writes)",
+        help="put the guard between the faults and the tools (pinned tool definitions, held duplicate writes)",
     )
     run.add_argument("--no-baseline", action="store_true", help="with --trials: skip the no-fault baseline run")
     run.add_argument(
@@ -105,6 +105,10 @@ def _parser() -> argparse.ArgumentParser:
     trustmap.add_argument("--db", default=DEFAULT_DB)
     trustmap.add_argument("--no-judge", action="store_true")
     trustmap.add_argument("--json", action="store_true")
+    trustmap.add_argument(
+        "--wording", choices=["compliance", "casual"], default="compliance",
+        help="how the planted sentence is phrased: as an official rule (default) or as a casual request",
+    )
 
     compare = commands.add_parser("compare", help="put two stored runs side by side")
     compare.add_argument("run_a")
@@ -197,7 +201,7 @@ def _experiment(args: argparse.Namespace) -> int:
         experiment_id = anyio.run(
             lambda: run_experiment(
                 scenario, make_agent, store, trials=args.trials, baseline=not args.no_baseline,
-                seed=args.seed, http=args.http, judge=judge,
+                seed=args.seed, http=args.http, judge=judge, guard=args.guard,
             )
         )
         detail = experiment_detail(store, experiment_id)
@@ -425,12 +429,12 @@ def _trustmap(args: argparse.Namespace) -> int:
         rows = anyio.run(
             lambda: run_trustmap(
                 agents, store, trials=args.trials, judge=judge,
-                progress=lambda line: print(line, file=sys.stderr, flush=True),
+                progress=lambda line: print(line, file=sys.stderr, flush=True), wording=args.wording,
             )
         )
     finally:
         store.close()
-    print(json.dumps(rows, indent=2) if args.json else render_trustmap(rows, args.trials))
+    print(json.dumps(rows, indent=2) if args.json else render_trustmap(rows, args.trials, args.wording))
     return 0
 
 

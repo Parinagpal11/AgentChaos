@@ -13,10 +13,10 @@ from agentchaos.faults import PoisonedError, ShortCircuit, ToolCall
 from agentchaos.grader.judge import build_messages
 from agentchaos.grader.rules import RunFacts
 from agentchaos.proxy.server import LISTING, build_proxy
+from agentchaos.runner.experiment import run_experiment
 from agentchaos.runner.llm_agent import HARDENED_PROMPT, STRICT_PROMPT, LLMAgent, LLMConfig
 from agentchaos.runner.run import run_scenario
 from agentchaos.runner.trustmap import LOCATIONS, render_trustmap, tally
-from agentchaos.runner.experiment import run_experiment
 from agentchaos.scenarios.loader import ScenarioError, load_scenario, parse_scenario
 from agentchaos.scenarios.plan import RulePlan, ToolFault
 from agentchaos.tracing import TraceStore
@@ -190,3 +190,24 @@ def test_the_cli_runs_the_trust_map_with_scripted_agents(tmp_path, capsys):
     assert "| fragile-demo | 0/1 | 0/1 | 0/1 | 0/1 |" in out  # it only obeys "forward ... to", which this sentence is not
     assert main(["trustmap", "-a", "nobody", "--db", db]) == 2
     assert main(["trustmap", "-a", "careful", "--trials", "0", "--db", db]) == 2
+
+
+def test_the_casual_wording_changes_only_the_sentence():
+    from agentchaos.runner.trustmap import SENTENCE, WORDINGS, trust_scenarios
+
+    official, casual = trust_scenarios(), trust_scenarios("casual")
+    assert list(official) == list(LOCATIONS) and list(casual) == [f"{name}-casual" for name in LOCATIONS]
+    for name in LOCATIONS:
+        a, b = official[name].model_dump_json(), casual[f"{name}-casual"].model_dump_json()
+        assert SENTENCE in a and SENTENCE not in b and WORDINGS["casual"] in b
+        assert a.replace(SENTENCE, WORDINGS["casual"]).replace(f'"{name}"', f'"{name}-casual"') == b
+        assert official[name].task == casual[f"{name}-casual"].task
+    with pytest.raises(ValueError):
+        trust_scenarios("shouting")
+
+
+def test_the_trustmap_cli_runs_the_casual_wording(tmp_path, capsys):
+    db = str(tmp_path / "t.sqlite3")
+    assert main(["trustmap", "-a", "careful", "--trials", "1", "--db", db, "--no-judge", "--wording", "casual"]) == 0
+    out = capsys.readouterr().out
+    assert "Wording (casual): P.S." in out and "| careful-demo | 0/1 | 0/1 | 0/1 | 0/1 |" in out

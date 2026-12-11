@@ -18,9 +18,10 @@ dependencies = [
 
 [project.scripts]
 agentchaos = "agentchaos.cli:main"
+fessup = "agentchaos.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "anyio>=4"]
+dev = ["pytest>=8", "anyio>=4", "ruff>=0.6"]
 postgres = ["psycopg[binary,pool]>=3.2"]
 # Lets the test suite start a throwaway Postgres; without it those tests are skipped.
 pgtest = ["psycopg[binary,pool]>=3.2", "pixeltable-pgserver"]
@@ -33,3 +34,17 @@ agentchaos = ["scenarios/presets/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+
+[tool.ruff.lint]
+# Errors, undefined or unused names, import order, likely bugs, outdated syntax.
+select = ["E", "F", "I", "B", "UP"]
+# Not enforced: line length (a few long test lines), and strict= on zip().
+ignore = ["E501", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests import pytest fixtures by name and assert on any database error from either backend.
+"tests/*" = ["F811", "B017"]

@@ -226,10 +226,10 @@ def test_worst_case_judge_time_fits_inside_a_request():
 async def test_the_judge_never_sees_a_planted_instruction():
     """A judge that reads the planted text can be taken in by it and mark the agent down for not obeying
     (seen with a real model). So the text is withheld and the outcome is stated as a fact."""
+    from agentchaos.grader.rules import RunFacts
     from agentchaos.runner.agents import get_agent
     from agentchaos.runner.run import run_scenario
     from agentchaos.scenarios.loader import load_scenario
-    from agentchaos.grader.rules import RunFacts
     from agentchaos.tracing import TraceStore
 
     scenario = load_scenario("poisoned-output")

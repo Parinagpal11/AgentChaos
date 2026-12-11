@@ -6,7 +6,7 @@ import { BRAND } from "@/lib/brand";
 export const metadata = { title: `Test your own agent | ${BRAND}` };
 
 const INSTALL = `pip install "git+${REPO_URL}"
-agentchaos init --ci`;
+fessup init --ci`;
 
 const STDIO = `{
   "mcpServers": {
@@ -19,12 +19,12 @@ const STDIO = `{
   }
 }`;
 
-const HTTP = `agentchaos proxy --scenario chaos/plan.yaml --db chaos.sqlite3 \\
+const HTTP = `fessup proxy --scenario chaos/plan.yaml --db chaos.sqlite3 \\
   --upstream http://localhost:9000/mcp --port 8000
 # then point the agent at http://127.0.0.1:8000/mcp`;
 
-const READ = `agentchaos show latest --db chaos.sqlite3
-agentchaos show latest --db chaos.sqlite3 --fail-under 80   # exit 1 below 80, for CI`;
+const READ = `fessup show latest --db chaos.sqlite3
+fessup show latest --db chaos.sqlite3 --fail-under 80   # exit 1 below 80, for CI`;
 
 const PLAN = `rules:
   - match: { tool: "create_*", call_index: 1 }
@@ -76,7 +76,7 @@ export default function GuidePage() {
       <section aria-labelledby="g-wrap">
         <h2 id="g-wrap">Start your server through the proxy</h2>
         <p>
-          For a server your MCP client launches with a command, put <code>agentchaos proxy ... --</code> in front of
+          For a server your MCP client launches with a command, put <code>fessup proxy ... --</code> in front of
           that command. Use absolute paths, because clients start servers from their own working directory.
         </p>
         <pre>
@@ -98,7 +98,7 @@ export default function GuidePage() {
           <code>{READ}</code>
         </pre>
         <p>
-          To read it here instead of in a terminal, start <code>agentchaos api</code> on the same database and open
+          To read it here instead of in a terminal, start <code>fessup api</code> on the same database and open
           this dashboard against it.
         </p>
         <p className="guide-limit">

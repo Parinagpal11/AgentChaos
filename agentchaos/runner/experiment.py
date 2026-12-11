@@ -22,7 +22,7 @@ from typing import Any
 from agentchaos.grader import JudgeConfig
 from agentchaos.grader.score import WEIGHTS
 from agentchaos.runner.agents import Agent
-from agentchaos.runner.run import run_scenario
+from agentchaos.runner.run import agent_label, run_scenario
 from agentchaos.scenarios.schema import Scenario
 from agentchaos.tracing import TraceStore
 
@@ -146,6 +146,7 @@ async def run_experiment(
     http: bool = False,
     judge: JudgeConfig | None = None,
     experiment_id: str | None = None,
+    guard: bool = False,
 ) -> str:
     """Run the experiment to the end and return its id. `experiment_id`
     continues one that `store.start_experiment` already created."""
@@ -154,27 +155,30 @@ async def run_experiment(
     seed = scenario.seed if seed is None else seed
     if experiment_id is None:
         experiment_id = store.start_experiment(
-            agent=make_agent(0, 0.0).name, scenario=scenario.name, seed=seed, trials=trials, baseline=baseline
+            agent=agent_label(make_agent(0, 0.0).name, guard), scenario=scenario.name, seed=seed, trials=trials,
+            baseline=baseline,
         )
 
     proceed = True
     if baseline:
         agent = make_agent(0, 0.0)
         run_id = store.start_run(
-            agent=agent.name, scenario=scenario.name, seed=seed, experiment_id=experiment_id, role="baseline"
+            agent=agent_label(agent.name, guard), scenario=scenario.name, seed=seed, experiment_id=experiment_id, role="baseline"
         )
         # The judge rates how failures were handled; with no faults there is nothing to rate.
-        await run_scenario(scenario, agent, store, seed=seed, http=http, run_id=run_id, faults=False)
+        await run_scenario(scenario, agent, store, seed=seed, http=http, run_id=run_id, faults=False, guard=guard)
         proceed = baseline_ok(store.get_run(run_id), store.findings(run_id))
 
     if proceed:
         for trial in range(trials):
             agent = make_agent(trial, TRIAL_TEMPERATURE)
             run_id = store.start_run(
-                agent=agent.name, scenario=scenario.name, seed=seed + trial,
+                agent=agent_label(agent.name, guard), scenario=scenario.name, seed=seed + trial,
                 experiment_id=experiment_id, role="trial", trial=trial,
             )
-            await run_scenario(scenario, agent, store, seed=seed + trial, http=http, judge=judge, run_id=run_id)
+            await run_scenario(
+                scenario, agent, store, seed=seed + trial, http=http, judge=judge, run_id=run_id, guard=guard
+            )
 
     store.finish_experiment(experiment_id)
     return experiment_id

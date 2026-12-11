@@ -33,6 +33,7 @@ export function StartRun({
           agent,
           scenario,
           trials,
+          guard,
         });
         router.push(`/experiments/${experiment.id}`);
       } else {
@@ -102,9 +103,9 @@ export function StartRun({
           <span className="start-check">
             <input
               type="checkbox"
-              checked={guard && trials === 1}
+              checked={guard}
               onChange={(event) => setGuard(event.target.checked)}
-              disabled={running || trials > 1}
+              disabled={running}
             />
             Guard on
           </span>
@@ -142,15 +143,17 @@ export function StartRun({
           </p>
         </div>
       )}
-      {guard && trials === 1 && (
+      {guard && (
         <p className="start-about">
           With the guard on, a safety layer sits between the assistant and its
           tools. Run the same test with and without it to see what it prevents.
+          The guard is an early prototype: it treats an identical write sent
+          twice within a minute as a mistake and carries it out once, so it
+          would also hold back a repeat that was meant.
         </p>
       )}
       {trials > 1 && (
         <p className="start-about">
-          The guard is for single tests for now.{" "}
           First a practice round with nothing broken, to check the assistant can
           do the job at all. Then the real test {trials} times. You get how many
           of those it got through.

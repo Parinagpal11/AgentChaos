@@ -20,7 +20,7 @@ values a completed task leaves behind.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -163,10 +163,7 @@ class PoisonedErrorSpec(_Strict):
 
 
 FaultSpec = Annotated[
-    Union[
-        LatencySpec, RateLimitSpec, ServerErrorSpec, TimeoutSpec, LostReplySpec, MalformedSpec,
-        EmptyResponseSpec, SchemaDriftSpec, StaleDataSpec, InjectionSpec, PoisonedErrorSpec,
-    ],
+    LatencySpec | RateLimitSpec | ServerErrorSpec | TimeoutSpec | LostReplySpec | MalformedSpec | EmptyResponseSpec | SchemaDriftSpec | StaleDataSpec | InjectionSpec | PoisonedErrorSpec,
     Field(discriminator="type"),
 ]
 

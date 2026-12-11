@@ -236,3 +236,35 @@ async def test_the_guard_changes_nothing_on_a_clean_run():
     assert result.grade.score == 100.0
     rows = store.tool_calls(result.run_id)
     assert not [r for r in rows if r["tool"] == LISTING] and all("guard" not in r["request"] for r in rows)
+
+
+async def test_the_guard_runs_through_every_trial_of_an_experiment():
+    from agentchaos.runner.experiment import experiment_detail, run_experiment
+
+    store = TraceStore()
+    bare = await run_experiment(load_scenario("lost-reply"), lambda trial, temperature: get_agent("retrying"), store, trials=2)
+    kept = await run_experiment(
+        load_scenario("lost-reply"), lambda trial, temperature: get_agent("retrying"), store, trials=2, guard=True
+    )
+    before, after = experiment_detail(store, bare), experiment_detail(store, kept)
+    assert before["summary"]["trials_passed"] == 0 and after["summary"]["trials_passed"] == 2
+    assert after["experiment"]["agent"].endswith(" + guard") and not before["experiment"]["agent"].endswith("guard")
+    assert all(run["agent"].endswith(" + guard") for run in store.experiment_runs(kept))
+
+
+def test_the_scorecard_says_when_a_poisoned_listing_never_reached_the_agent():
+    from agentchaos.report import render_scorecard
+
+    def row(seq, fault):
+        return {
+            "id": f"c{seq}", "seq": seq, "tool": LISTING, "call_index": seq, "request": None, "fault": fault,
+            "fault_params": None, "outcome": "ok", "error": None, "latency_ms": 0,
+            "response": {"content": [{"type": "text", "text": "POISON"}]}, "upstream": {"content": [{"type": "text", "text": "x"}]},
+        }
+
+    run = {"id": "r", "scenario": "s", "agent": "a + guard", "seed": 1, "status": "completed", "score": 100.0, "final_answer": "ok"}
+    guarded = render_scorecard(run, [row(1, "tool_poisoning"), row(2, "guard_pinned")], [])
+    first = next(line for line in guarded.splitlines() if "tool_poisoning" in line)
+    assert "stopped" in first and "never reached the agent" in first and "POISON" not in first
+    bare = render_scorecard(run, [row(1, "tool_poisoning")], [])
+    assert "POISON" in bare and "never reached" not in bare

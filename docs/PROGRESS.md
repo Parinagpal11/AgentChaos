@@ -79,3 +79,20 @@ shows, including if the strict prompt fixes everything.
   trust-description and trust-parameter go from 0 to 100 with the guard on. Browser-checked.
 - Not checked: guard with a real model, guard on the real filesystem server, guard inside multi-trial experiments
   (not wired), Docker build, deployment.
+
+## 11 Dec 2026 (later): review fixes
+
+After a full project review (CONDITIONAL GO), these approved fixes landed:
+
+- Name: FessUp.ai in the dashboard, CLI output, API title, README, docs and license. New `fessup` command;
+  `agentchaos` still works. Package name and `AGENTCHAOS_*` settings unchanged on purpose.
+- Guard in multi-trial tests (`--guard` with `--trials`, `guard: true` on `POST /experiments`, dashboard switch).
+- Guard limit stated beside the switch and in the README.
+- Terminal scorecard marks a poisoned listing that the guard stopped as never having reached the agent.
+- Featured test defaults to the scripted demo assistant; a connected real model is offered beside it.
+- Trust map takes `--wording casual` (same request, no claim of authority).
+- ruff in CI; `scripts/browser-check/` committed (manual, 41 checks).
+- README cut from 592 lines to one lead story; the old README is `docs/reference.md`.
+- Checked: 322 tests pass, ruff clean, dashboard lint and build clean, browser check 41 of 41.
+- Not done: saved real runs shown on a public demo (belongs with deployment); root `package-lock.json`
+  still present (needs `git rm`).

@@ -11,6 +11,7 @@ import json
 from difflib import SequenceMatcher
 from typing import Any
 
+from agentchaos import BRAND
 from agentchaos.grader.score import WEIGHTS
 from agentchaos.tracing import TraceStore
 
@@ -136,7 +137,7 @@ def render_comparison(comparison: dict[str, Any]) -> str:
     def done(side: dict[str, Any]) -> str:
         return {True: "yes", False: "no", None: "n/a"}[side["task_completed"]]
 
-    lines = ["AgentChaos comparison", f"{'':<16}{'A':<34}{'B':<34}"]
+    lines = [f"{BRAND} comparison", f"{'':<16}{'A':<34}{'B':<34}"]
     rows = [
         ("run", a["run"]["id"][:8], b["run"]["id"][:8]),
         ("agent", a["run"]["agent"], b["run"]["agent"]),

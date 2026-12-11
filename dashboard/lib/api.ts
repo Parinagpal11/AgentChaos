@@ -186,7 +186,7 @@ export const api = {
   scoreboard: () => request<Scoreboard>("/scoreboard"),
   experiments: () => request<ExperimentListing[]>("/experiments?limit=20"),
   experiment: (id: string) => request<ExperimentDetail>(`/experiments/${encodeURIComponent(id)}`),
-  startExperiment: (body: { agent: string; scenario: string; trials: number }) =>
+  startExperiment: (body: { agent: string; scenario: string; trials: number; guard?: boolean }) =>
     request<ExperimentDetail>("/experiments", {
       method: "POST",
       headers: { "content-type": "application/json" },

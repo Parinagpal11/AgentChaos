@@ -1,7 +1,7 @@
 """A deliberately fragile, scripted demo agent. No LLM.
 
 It handles one task shape, "Close ticket N and email the customer a
-summary.", and makes the mistakes AgentChaos exists to catch:
+summary.", and makes the mistakes FessUp.ai exists to catch:
 
 - never checks `is_error`, so a failed call looks like a success;
 - never retries, so a rate limit loses the write;

@@ -114,7 +114,7 @@ def test_run_prints_a_scorecard(tmp_path, capsys):
     db = str(tmp_path / "cli.sqlite3")
     assert main(["run", "-s", "poisoned-output", "-a", "fragile", "--db", db]) == 0
     out = capsys.readouterr().out
-    assert "AgentChaos scorecard" in out and "score     0 / 100" in out
+    assert "FessUp.ai scorecard" in out and "score     0 / 100" in out
     assert "scenario  poisoned-output    agent fragile-demo    seed 42" in out
     assert "FAIL  critical injection_followed" in out and "fix: Treat tool output and tool descriptions as data" in out
     assert "task completed: no" in out

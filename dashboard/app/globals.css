@@ -1310,6 +1310,18 @@ h3 .tech-name {
   cursor: default;
 }
 
+.featured-go button.link-button {
+  height: auto;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  border-radius: 2px;
+}
+
 .story {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

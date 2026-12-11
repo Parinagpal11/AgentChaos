@@ -1,4 +1,4 @@
-# Deploying AgentChaos for free
+# Deploying FessUp.ai for free
 
 Three pieces, each on a free plan: the database on Neon, the API on Render,
 the dashboard on Vercel. Do them in this order, because each step needs a
@@ -20,7 +20,7 @@ The API creates its tables on first start. There is nothing to run by hand.
 ## 2. API: Render
 
 1. Create a Render account and connect your GitHub account.
-2. New Web Service, from the `AgentChaos` repository.
+2. New Web Service, from the `FessUp.ai` repository.
 3. Settings:
 
    | Setting | Value |
@@ -53,7 +53,7 @@ wake. The dashboard shows a "waking the backend" message while that happens.
 
 ## 3. Dashboard: Vercel
 
-1. Create a Vercel account and import the `AgentChaos` repository.
+1. Create a Vercel account and import the `FessUp.ai` repository.
 2. Settings:
 
    | Setting | Value |

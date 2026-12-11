@@ -72,7 +72,7 @@ export function taskFinding(findings: Finding[]): Finding | undefined {
   return findings.find((finding) => finding.rule === "task_completed");
 }
 
-/** A session recorded by `agentchaos proxy`: the user's own agent, so there is
+/** A session recorded by `fessup proxy`: the user's own agent, so there is
  *  no final answer and no end state to compare, only the tool calls. */
 export function isProxySession(run: Run): boolean {
   return (run.judge_status ?? "").startsWith("skipped: the proxy");

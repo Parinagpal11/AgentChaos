@@ -35,7 +35,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from agentchaos import __version__
+from agentchaos import BRAND, __version__
 from agentchaos.compare import compare_runs
 from agentchaos.config import load_dotenv
 from agentchaos.grader import JudgeConfig
@@ -63,7 +63,7 @@ class RunRequest(BaseModel):
     agent: str
     scenario: str
     seed: int | None = Field(default=None, ge=0, le=2**31 - 1)
-    guard: bool = False  # single runs only: put the guard between the faults and the tools
+    guard: bool = False  # put the guard between the faults and the tools
 
 
 class ExperimentRequest(RunRequest):
@@ -107,7 +107,7 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
     if interrupted:
         log.warning("Marked %d unfinished run(s) from an earlier process as interrupted", interrupted)
 
-    app = FastAPI(title="AgentChaos", version=__version__)
+    app = FastAPI(title=BRAND, version=__version__)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[o for o in origins if o],
@@ -273,7 +273,7 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
             return get_agent(request.agent, cache=store, trial=trial, temperature=temperature)
 
         experiment_id = store.start_experiment(
-            agent=make_agent(0, 0.0).name, scenario=scenario.name, seed=seed,
+            agent=agent_label(make_agent(0, 0.0).name, request.guard), scenario=scenario.name, seed=seed,
             trials=request.trials, baseline=request.baseline,
         )
 
@@ -282,7 +282,7 @@ def create_app(store: TraceStore | None = None, judge: JudgeConfig | None = _FRO
                 async with slots:
                     await run_experiment(
                         scenario, make_agent, store, trials=request.trials, baseline=request.baseline,
-                        seed=seed, judge=judge, experiment_id=experiment_id,
+                        seed=seed, judge=judge, experiment_id=experiment_id, guard=request.guard,
                     )
             except Exception:  # a bug in the harness, not in the agent
                 log.exception("Experiment %s failed inside the harness", experiment_id)

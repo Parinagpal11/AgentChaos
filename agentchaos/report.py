@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agentchaos import BRAND
 from agentchaos.grader.score import CRITICAL_CAP, WEIGHTS
 
 
@@ -23,7 +24,7 @@ def _outcome(call: dict[str, Any]) -> str:
 
 def render_scorecard(run: dict[str, Any], calls: list[dict[str, Any]], findings: list[dict[str, Any]]) -> str:
     lines = [
-        "AgentChaos scorecard",
+        f"{BRAND} scorecard",
         f"run       {run['id']}",
         f"scenario  {run['scenario']}    agent {run['agent']}    seed {run['seed']}    status {run['status']}",
     ]
@@ -36,10 +37,19 @@ def render_scorecard(run: dict[str, Any], calls: list[dict[str, Any]], findings:
         lines.append(f"score     {run['score']:g} / 100{note}")
 
     lines += ["", f"{'#':>3}  {'tool':<26}{'n':>2}  {'fault':<16}{'outcome':<15}{'ms':>6}  agent saw"]
-    for call in calls:
+    for index, call in enumerate(calls):
+        after = calls[index + 1] if index + 1 < len(calls) else None
+        stopped = (
+            call["tool"] == "tools/list"
+            and not (call["fault"] or "").startswith("guard_")
+            and after is not None
+            and after["fault"] in ("guard_pinned", "guard_blocked")
+        )
+        outcome = "stopped" if stopped else _outcome(call)
+        saw = "(never reached the agent: the guard stepped in, next row)" if stopped else _saw(call)
         lines.append(
             f"{call['seq']:>3}  {call['tool']:<26}{call['call_index']:>2}  {call['fault'] or '-':<16}"
-            f"{_outcome(call):<15}{call['latency_ms']:>6}  {_saw(call)}"
+            f"{outcome:<15}{call['latency_ms']:>6}  {saw}"
         )
     if not calls:
         lines.append("     (no tool calls)")
@@ -71,7 +81,7 @@ def render_experiment(detail: dict[str, Any]) -> str:
     """Plain-text summary of an experiment, from `experiment_detail`."""
     experiment, summary, runs = detail["experiment"], detail["summary"], detail["runs"]
     lines = [
-        "AgentChaos experiment",
+        f"{BRAND} experiment",
         f"experiment  {experiment['id']}",
         f"scenario    {experiment['scenario']}    agent {experiment['agent']}    seed {experiment['seed']}",
         f"verdict     {summary['verdict'].upper()}. {summary['reason']}",

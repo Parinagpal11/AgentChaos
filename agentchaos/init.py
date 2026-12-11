@@ -13,7 +13,7 @@ INSTALL = "git+https://github.com/Parinagpal11/AgentChaos"
 
 PLAN = """\
 # A fault plan for `agentchaos proxy`. It says which of your tools' calls get
-# broken, and how. Your agent decides what to do; AgentChaos records every call
+# broken, and how. Your agent decides what to do; FessUp.ai records every call
 # and grades how the failures were handled.
 #
 # `match.tool` is a tool name or a glob. `call_index` is the nth call to that

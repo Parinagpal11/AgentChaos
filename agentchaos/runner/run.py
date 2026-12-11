@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import anyio
-
 import httpx
 from mcp import Client
 
@@ -24,7 +23,6 @@ from agentchaos.scenarios.schema import Scenario
 from agentchaos.serve import serve
 from agentchaos.tracing import TraceStore, TraceWriter
 from demo.sample_tools.server import TicketDesk, build_server
-
 
 GUARD_SUFFIX = " + guard"
 

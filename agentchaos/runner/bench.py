@@ -16,6 +16,7 @@ from agentchaos.grader import JudgeConfig
 from agentchaos.runner.agents import get_agent
 from agentchaos.runner.experiment import experiment_detail, run_experiment
 from agentchaos.scenarios.loader import load_scenario
+from agentchaos.scenarios.schema import Scenario
 from agentchaos.tracing import TraceStore
 
 Progress = Callable[[str], None]
@@ -23,7 +24,7 @@ Progress = Callable[[str], None]
 
 async def run_bench(
     agents: list[str],
-    scenarios: list[str],
+    scenarios: list[str | Scenario],
     store: TraceStore,
     *,
     trials: int,
@@ -34,7 +35,7 @@ async def run_bench(
     rows = []
     for agent_id in agents:
         for name in scenarios:
-            scenario = load_scenario(name)
+            scenario = name if isinstance(name, Scenario) else load_scenario(name)
 
             def make_agent(trial: int, temperature: float, agent_id: str = agent_id):
                 return get_agent(agent_id, cache=store, trial=trial, temperature=temperature)
