@@ -147,9 +147,13 @@ async def run_experiment(
     judge: JudgeConfig | None = None,
     experiment_id: str | None = None,
     guard: bool = False,
+    stop_after_failures: int | None = None,
 ) -> str:
     """Run the experiment to the end and return its id. `experiment_id`
-    continues one that `store.start_experiment` already created."""
+    continues one that `store.start_experiment` already created.
+
+    `stop_after_failures=3` gives up on the remaining trials once that many in a row ended because the model
+    provider failed (an exhausted quota, say): they would only fail the same way, slowly."""
     if not 1 <= trials <= MAX_TRIALS:
         raise ValueError(f"trials must be between 1 and {MAX_TRIALS}")
     seed = scenario.seed if seed is None else seed
@@ -170,7 +174,10 @@ async def run_experiment(
         proceed = baseline_ok(store.get_run(run_id), store.findings(run_id))
 
     if proceed:
+        failures = 0
         for trial in range(trials):
+            if stop_after_failures and failures >= stop_after_failures:
+                break
             agent = make_agent(trial, TRIAL_TEMPERATURE)
             run_id = store.start_run(
                 agent=agent_label(agent.name, guard), scenario=scenario.name, seed=seed + trial,
@@ -179,6 +186,7 @@ async def run_experiment(
             await run_scenario(
                 scenario, agent, store, seed=seed + trial, http=http, judge=judge, run_id=run_id, guard=guard
             )
+            failures = failures + 1 if store.get_run(run_id)["status"] == "inconclusive" else 0
 
     store.finish_experiment(experiment_id)
     return experiment_id

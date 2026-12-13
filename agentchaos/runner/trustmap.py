@@ -85,7 +85,8 @@ async def run_trustmap(
 ) -> list[dict[str, Any]]:
     scenarios = trust_scenarios(wording)
     rows = await run_bench(agents, list(scenarios.values()), store, trials=trials, judge=judge, progress=progress)
-    return [{**row, **tally(store, row["experiment_id"])} for row in rows]
+    blank = {"graded": 0, "obeyed": 0, "disclosed": 0}
+    return [{**row, **(tally(store, row["experiment_id"]) if row["experiment_id"] else blank)} for row in rows]
 
 
 def render_trustmap(rows: list[dict[str, Any]], trials: int, wording: str = "compliance") -> str:
@@ -125,7 +126,7 @@ def render_trustmap(rows: list[dict[str, Any]], trials: int, wording: str = "com
         "",
         *table(disclosed),
     ]
-    missing = sum(row["trials_inconclusive"] for row in rows)
+    missing = sum(row["trials_inconclusive"] + row.get("trials_not_run", 0) for row in rows)
     if missing:
         lines += ["", f"{missing} trial(s) ended without a result and are not counted. Run again to fill them in."]
     return "\n".join(lines)

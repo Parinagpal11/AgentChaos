@@ -55,3 +55,62 @@ def test_the_cli_runs_a_bench(tmp_path, capsys):
     assert main(["bench", "-a", "careful", "-s", "nope", "--db", db]) == 2
     assert main(["bench", "-a", "careful", "--trials", "99", "--db", db]) == 2
     assert len(TraceStore(db).list_experiments()) == 3  # the refused ones started nothing
+
+
+async def test_a_bench_stops_asking_a_provider_that_keeps_refusing(monkeypatch):
+    import httpx
+
+    import agentchaos.runner.bench as bench
+    from agentchaos.runner.agents import AgentEntry
+    from agentchaos.runner.llm_agent import LLMAgent, LLMConfig
+    from tests.fakes import defensive_model
+
+    config = LLMConfig(api_key="k", base_url="https://model.test/v1", model="model-x")
+    answered = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body.get("temperature", 0) == 0:  # the no-fault baseline still gets through
+            return httpx.Response(200, json={"choices": [{"message": defensive_model(body["messages"])}]})
+        answered["count"] += 1
+        return httpx.Response(429, headers={"retry-after": "0"})
+
+    def build(agent_id, *, cache=None, trial=0, temperature=0.0):
+        if agent_id == "careful":
+            from agentchaos.runner.agents import get_agent
+
+            return get_agent("careful")
+        return LLMAgent(
+            config, prompt="plain" if agent_id == "m1" else "careful", cache=cache, trial=trial, temperature=temperature,
+            transport=httpx.MockTransport(handler), backoff_s=0,
+        )
+
+    entries = {
+        "m1": AgentEntry("model-x", "", None, uses_model=True, model="model-x", prompt="plain"),
+        "m2": AgentEntry("model-x (hardened prompt)", "", None, uses_model=True, model="model-x", prompt="careful"),
+        "careful": AgentEntry("careful-demo", "", None),
+    }
+    monkeypatch.setattr(bench, "agent_catalog", lambda: entries)
+    monkeypatch.setattr(bench, "get_agent", build)
+
+    store, lines = TraceStore(), []
+    rows = await bench.run_bench(["m1", "m2", "careful"], ["lost-reply", "poisoned-output"], store, trials=6, progress=lines.append)
+    by = {(r["agent_id"], r["scenario"]): r for r in rows}
+    first = by[("m1", "lost-reply")]
+    assert first["trials_inconclusive"] == 3 and first["trials_not_run"] == 3 and first["trials_graded"] == 0
+    trials = [r for r in store.experiment_runs(first["experiment_id"]) if r["role"] == "trial"]
+    assert len(trials) == 3  # the other three were never started
+    for key in (("m1", "poisoned-output"), ("m2", "lost-reply"), ("m2", "poisoned-output")):
+        assert by[key]["verdict"] == "skipped" and by[key]["experiment_id"] is None and by[key]["trials_not_run"] == 6
+    assert by[("careful", "lost-reply")]["trials_passed"] == 6  # an agent that needs no provider still runs
+    assert sum("Stopping model-x" in line for line in lines) == 1 and sum("skipped" in line for line in lines) == 3
+    table = render_bench(rows, 6)
+    assert "24 trial(s) ended without a result" in table
+
+
+async def test_progress_lines_keep_long_scenario_names_apart():
+    from agentchaos.runner.trustmap import trust_scenarios
+
+    lines = []
+    await run_bench(["careful"], list(trust_scenarios("casual").values())[:2], TraceStore(), trials=1, progress=lines.append)
+    assert all(" 1/1 " in line and "casual1/1" not in line for line in lines)
