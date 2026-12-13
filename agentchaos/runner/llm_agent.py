@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -79,6 +80,19 @@ WAIT_TOOL = {
         },
     },
 }
+
+
+def _provider_said(response: httpx.Response) -> str:
+    """The provider's own reason for refusing, shortened: it names which limit was hit. Account ids are removed."""
+    try:
+        error = response.json().get("error")
+        message = error.get("message") if isinstance(error, dict) else error
+    except (ValueError, AttributeError):
+        return ""
+    if not isinstance(message, str) or not message.strip():
+        return ""
+    message = re.sub(r"\b(org|proj|user|key)[_-][A-Za-z0-9_-]{6,}", r"\1_...", " ".join(message.split()))
+    return ": " + (message if len(message) <= 220 else message[:217] + "...")
 
 
 class ProviderError(RuntimeError):
@@ -282,7 +296,7 @@ class LLMAgent:
             try:
                 response = await http.post("chat/completions", json=body)
                 if response.status_code == 429 or response.status_code >= 500:
-                    problem = f"HTTP {response.status_code}"
+                    problem = f"HTTP {response.status_code}" + _provider_said(response)
                     hinted = response.headers.get("retry-after", "")
                     if hinted.replace(".", "", 1).isdigit():
                         wait_s = float(hinted)

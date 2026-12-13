@@ -34,7 +34,7 @@ Trials where the model obeyed, official wording / casual wording:
 What this does not show: other models or other tasks. This is one small model and one support-desk task. In a
 smaller earlier bench (5 trials), `qwen/qwen3.8-27b` also failed the poisoned-description test 5 times out of 5.
 Full tables: [official wording](trustmap-results.md), [casual wording](trustmap-results-casual.md),
-[bench](bench-results.md).
+[second model, in progress](trustmap-results-gpt-oss-20b.md), [bench](bench-results.md).
 
 ## Try it in two minutes
 

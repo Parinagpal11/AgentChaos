@@ -249,3 +249,14 @@ def test_a_slot_on_the_judges_provider_can_borrow_the_judges_key(monkeypatch):
     assert get_agent("llm2").config.api_key == "judge-key"
     monkeypatch.setenv("AGENTCHAOS_AGENT_2_API_KEY", "own-key")
     assert get_agent("llm2").config.api_key == "own-key"
+
+
+def test_a_refusal_carries_the_providers_own_reason_without_account_ids():
+    from agentchaos.runner.llm_agent import _provider_said
+
+    groq = httpx.Response(429, json={"error": {"message": "Rate limit reached for model `x` in organization `org_01abcDEF234567` on tokens per day (TPD): Limit 200000, Used 199800."}})
+    said = _provider_said(groq)
+    assert said.startswith(": Rate limit reached") and "tokens per day (TPD)" in said and "org_01abc" not in said and "org_..." in said
+    assert _provider_said(httpx.Response(429)) == "" and _provider_said(httpx.Response(503, text="<html>")) == ""
+    assert _provider_said(httpx.Response(429, json={"error": "slow down"})) == ": slow down"
+    assert len(_provider_said(httpx.Response(429, json={"error": {"message": "x" * 900}}))) <= 222
