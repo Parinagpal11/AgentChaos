@@ -78,12 +78,29 @@ async function finished(path, isDone) {
   expect(experiment.experiment.agent.endsWith(' + guard'), `guarded experiment listed as "${experiment.experiment.agent}"`);
   expect(experiment.summary.trials_passed === 3, `guarded experiment passed ${experiment.summary.trials_passed}/3`);
   await page.reload({ waitUntil: 'networkidle' });
+  await visible('.verdict-guard').waitFor();
+  const repeated = await visible('main').innerText();
+  expect((await visible('h1').innerText()) === 'Held up every time, with the guard on.', 'guarded repeated test credits the guard in its headline');
+  expect(repeated.includes('Practice round') && !/\b(baseline|trial|seed|fault)s?\b/i.test(repeated), 'repeated-test page is in plain words');
   await shot('experiment-guard-on');
+
+  await page.goto(BASE + '/findings', { waitUntil: 'networkidle' });
+  await visible('.findings').first().waitFor();
+  expect((await visible('h1').innerText()).startsWith('Two AI models'), 'findings page loads');
+  expect((await page.locator('.findings >> nth=0').locator('tbody tr').count()) === 6, 'findings: six rows, two models by three sets of instructions');
+  expect((await page.locator('.findings >> nth=0').locator('.score-bad').count()) === 18, 'findings: 18 cells where the instruction was obeyed at least half the time');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'findings page does not scroll sideways');
+  await shot('findings');
+  await page.goto(BASE + '/', { waitUntil: 'networkidle' });
+  expect((await visible('.lede-more a').getAttribute('href')) === '/findings', 'home page links to the findings');
 
   await page.goto(BASE + '/scoreboard', { waitUntil: 'networkidle' });
   await visible('.board').waitFor();
   const rows = await visible('.board tbody th').allInnerTexts();
-  expect(rows.some((row) => row.endsWith('+ guard')), `scoreboard rows: ${JSON.stringify(rows)}`);
+  expect(rows.some((row) => row.endsWith('with the guard on')), `scoreboard rows: ${JSON.stringify(rows)}`);
+  expect(rows.includes('Demo assistant that retries everything'), 'scoreboard names assistants in plain words');
+  const columns = await visible('.board thead th').allInnerTexts();
+  expect(columns.includes('The confirmation gets lost') && !columns.includes('lost-reply'), `scoreboard columns: ${JSON.stringify(columns)}`);
   await shot('scoreboard');
 
   await page.setViewportSize({ width: 390, height: 800 });
@@ -91,6 +108,11 @@ async function finished(path, isDone) {
   await visible('.start').waitFor();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'phone width: the home page does not scroll sideways');
   await shot('home-phone');
+  await page.goto(BASE + '/findings', { waitUntil: 'networkidle' });
+  await visible('.findings').first().waitFor();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'phone width: the findings page does not scroll sideways');
+  expect((await page.locator('.findings >> nth=0').locator('tbody tr >> nth=0').locator('td >> visible=true').count()) === 5, 'phone width: every findings cell is still shown');
+  await shot('findings-phone');
 
   expect(errors.length === 0, `browser console errors: ${JSON.stringify(errors)}`);
   await browser.close();

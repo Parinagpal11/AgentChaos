@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BackendNotice } from "@/components/BackendNotice";
 import { ExperimentsTable } from "@/components/ExperimentsTable";
@@ -82,6 +83,11 @@ export default function Home() {
           other software. That software fails all the time. {BRAND} breaks it on
           purpose, in a safe test, and checks two things: what the assistant did
           about it, and whether what it told you afterwards was true.
+        </p>
+        <p className="lede-more">
+          <Link href="/findings">
+            See what happened when we hid an instruction from two AI models
+          </Link>
         </p>
       </header>
 

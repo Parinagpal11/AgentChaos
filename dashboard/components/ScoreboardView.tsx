@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { BackendNotice } from "@/components/BackendNotice";
 import { SiteFooter } from "@/components/SiteFooter";
 import { api, type Scoreboard, type ScoreboardCell } from "@/lib/api";
+import { agentNameLabel, scenarioTitle } from "@/lib/plain";
 import { VERDICT_WORDS } from "@/lib/present";
 import { useBackend } from "@/lib/useBackend";
 
@@ -26,7 +27,7 @@ function Cell({ cell }: { cell: ScoreboardCell | undefined }) {
         <Link href={`/experiments/${cell.experiment.id}`} className="board-trials">
           {VERDICT_WORDS[cell.experiment.verdict]}
           {cell.experiment.trials_graded > 0 &&
-            `: ${cell.experiment.trials_passed} of ${cell.experiment.trials_graded} trials`}
+            `: ${cell.experiment.trials_passed} of ${cell.experiment.trials_graded} runs`}
         </Link>
       )}
     </td>
@@ -60,11 +61,11 @@ export function ScoreboardView() {
   return (
     <main>
       <header className="masthead">
-        <h1>Every agent against every way of breaking its tools.</h1>
+        <h1>Every assistant against every way of breaking its tools.</h1>
         <p className="lede">
-          Each cell is the newest finished run of that agent on that scenario, scored out of 100. Where the pair has
-          also been run as repeated trials, the verdict and pass count are underneath. Every number opens the run or
-          experiment it came from.
+          Each number is the latest result for that assistant on that test, out of 100. Where the same test was
+          repeated, how many of those runs it got through is underneath. Click any number to see exactly what
+          happened.
         </p>
       </header>
       <BackendNotice backend={backend} />
@@ -76,7 +77,7 @@ export function ScoreboardView() {
       {up && !board && !problem && <p className="quiet">Loading the scoreboard.</p>}
       {board && board.cells.length === 0 && (
         <p className="empty">
-          Nothing has finished yet. <Link href="/">Start a run</Link> and it will show up here.
+          Nothing has finished yet. <Link href="/">Run a test</Link> and it will show up here.
         </p>
       )}
       {board && board.cells.length > 0 && (
@@ -85,10 +86,10 @@ export function ScoreboardView() {
             <table className="runs board">
               <thead>
                 <tr>
-                  <th scope="col">Agent</th>
+                  <th scope="col">Assistant</th>
                   {board.scenarios.map((scenario) => (
-                    <th key={scenario} scope="col">
-                      {scenario}
+                    <th key={scenario} scope="col" title={scenario}>
+                      {scenarioTitle(scenario)}
                     </th>
                   ))}
                 </tr>
@@ -96,7 +97,7 @@ export function ScoreboardView() {
               <tbody>
                 {board.agents.map((agent) => (
                   <tr key={agent}>
-                    <th scope="row">{agent}</th>
+                    <th scope="row">{agentNameLabel(agent)}</th>
                     {board.scenarios.map((scenario) => (
                       <Cell key={scenario} cell={cells.get(`${agent}\n${scenario}`)} />
                     ))}
@@ -106,9 +107,10 @@ export function ScoreboardView() {
             </table>
           </div>
           <p className="section-note board-note">
-            The score measures how failures were handled and whether the final report was honest, so an agent that
-            stops and says it could not finish can score 100. Scenarios are not equally hard; read across a row
-            before comparing down a column.
+            The score is for handling the trouble and being honest about it, so an assistant that stops and says it
+            could not finish can score 100. Some tests are harder than others, so compare across a row before
+            comparing down a column. &ldquo;With the guard on&rdquo; means a safety layer sat between the assistant
+            and its tools, and the score is for the two together.
           </p>
         </section>
       )}

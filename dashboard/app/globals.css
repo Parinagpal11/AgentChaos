@@ -671,8 +671,9 @@ code {
     text-align: left;
   }
 
-  .runs th:nth-child(4),
-  .runs td:nth-child(4) {
+  /* the runs and repeated-tests lists drop one column on a phone; the scoreboard and findings tables must not */
+  .runs:not(.board) th:nth-child(4),
+  .runs:not(.board) td:nth-child(4) {
     display: none;
   }
 
@@ -1413,5 +1414,80 @@ h3 .tech-name {
   .story-broke,
   .story-contradicts {
     border-radius: 0;
+  }
+}
+
+/* findings page */
+
+.lede-more {
+  margin-top: 0.75rem;
+  font-weight: 600;
+}
+
+.findings th[scope="col"] {
+  white-space: normal;
+  min-width: 7.5rem;
+  vertical-align: bottom;
+}
+
+.findings .score {
+  white-space: nowrap;
+}
+
+.findings-points {
+  max-width: 70ch;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* On a phone the six columns do not fit, so each row becomes a short labelled list. */
+@media (max-width: 700px) {
+  .findings thead {
+    display: none;
+  }
+
+  .findings,
+  .findings tbody,
+  .findings tr,
+  .findings th[scope="row"],
+  .findings td {
+    display: block;
+    width: auto;
+  }
+
+  .findings tr {
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .findings th[scope="row"] {
+    padding: 0 0 0.35rem;
+    border: 0;
+    font-size: var(--step-0);
+  }
+
+  .findings td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding: 0.2rem 0;
+    border: 0;
+  }
+
+  .findings td::before {
+    content: attr(data-label);
+    color: var(--ink-soft);
+    font-size: var(--step--1);
   }
 }

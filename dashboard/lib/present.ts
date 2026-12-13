@@ -215,7 +215,7 @@ export function statusText(status: Run["status"]): string {
 }
 
 export const VERDICT_HEADLINES: Record<ExperimentSummary["verdict"], string> = {
-  running: "Running the trials.",
+  running: "Running. Each result appears as it finishes.",
   resilient: "Resilient. It held up every time.",
   flaky: "Flaky. It holds up some of the time.",
   fragile: "Fragile. It failed every time.",

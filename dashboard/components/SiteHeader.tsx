@@ -7,6 +7,7 @@ import { BRAND } from "@/lib/brand";
 
 const LINKS = [
   { href: "/", label: "Runs", match: (path: string) => path === "/" || /^\/(runs|experiments|compare)/.test(path) },
+  { href: "/findings", label: "What we found", match: (path: string) => path.startsWith("/findings") },
   { href: "/scoreboard", label: "Scoreboard", match: (path: string) => path.startsWith("/scoreboard") },
   { href: "/guide", label: "Test your own agent", match: (path: string) => path.startsWith("/guide") },
 ];

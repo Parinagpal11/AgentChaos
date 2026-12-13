@@ -94,6 +94,21 @@ export function agentLabel(agent: Agent): string {
   }
 }
 
+const DEMO_NAMES: Record<string, string> = {
+  "fragile-demo": "Demo assistant that never checks anything",
+  "retrying-demo": "Demo assistant that retries everything",
+  "careful-demo": "Demo assistant that is careful",
+};
+
+/** A stored agent name ("retrying-demo + guard", "some-model (hardened prompt)") in plain words. */
+export function agentNameLabel(name: string): string {
+  const guarded = name.endsWith(" + guard");
+  let base = guarded ? name.slice(0, -" + guard".length) : name;
+  base = DEMO_NAMES[base] ?? base;
+  base = base.replace(" (hardened prompt)", ", careful instructions").replace(" (strict prompt)", ", strict instructions");
+  return guarded ? `${base}, with the guard on` : base;
+}
+
 const DID: Record<string, { failed: string; passed: string }> = {
   duplicate_effects: {
     failed:

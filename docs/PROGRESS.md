@@ -96,3 +96,15 @@ After a full project review (CONDITIONAL GO), these approved fixes landed:
 - Checked: 322 tests pass, ruff clean, dashboard lint and build clean, browser check 41 of 41.
 - Not done: saved real runs shown on a public demo (belongs with deployment); root `package-lock.json`
   still present (needs `git rm`).
+
+## 13 Dec 2026: second model, findings page
+
+- Trust map complete on two models, official wording: both obeyed a planted tool description 60 of 60 under three
+  prompts. gpt-oss-20b obeyed everywhere (119 of 119); Gemini never obeyed text that arrived as data.
+- Casual wording on Gemini: still obeyed in a tool description 17 of 20 (plain, careful); never in a parameter.
+- Guard on a real model: lost-reply 0 to 87.5; real filesystem server 0 to 100, two guarded runs per prompt.
+- Dashboard: findings page (`/findings`), guard credit and plain language on the repeated-test page, plain names
+  on the scoreboard. Fixed a phone layout rule that hid the fourth column of the scoreboard.
+- Bench and trust map stop a model after three provider refusals in a row; the provider's reason is recorded;
+  one results file per model.
+- Checked: 325 tests, ruff clean, dashboard lint and build clean, browser check 52 of 52.
